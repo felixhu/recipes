@@ -1,0 +1,17 @@
+{
+  "name": "Kitchen",
+  "short_name": "Kitchen",
+  "description": "Household recipe planner, smart shopping list, and multi-dish cooking timesheet.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#fbf6ec",
+  "theme_color": "#fbf6ec",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

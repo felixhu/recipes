@@ -1,0 +1,196 @@
+import { getSql } from '@/lib/db';
+import { shortTitle } from '@/lib/format';
+import { extractJsonObject, getFastModel, openRouterComplete } from '@/lib/openrouter';
+import { getRecipeDetail } from '@/lib/queries';
+import type { CookPayload, ProjectItem, TimesheetStep } from '@/lib/types';
+
+export async function buildCookPayload(proj: ProjectItem, force = false): Promise<CookPayload> {
+  if (proj.recipeIds.length === 0) {
+    return {
+      projectId: proj.id,
+      projectTitle: proj.title,
+      startHour: proj.startHour,
+      startMin: proj.startMin,
+      steps: [],
+      doneStepIds: [],
+      cached: true,
+      recipeCount: 0,
+    };
+  }
+
+  const hash = [...proj.recipeIds].sort((a, b) => a - b).join(',');
+  const sql = getSql();
+
+  if (!force) {
+    const cachedRows = (await sql`
+      SELECT recipe_ids_hash, steps_json, done_step_ids
+      FROM cook_timesheets
+      WHERE project_id = ${proj.id}
+      LIMIT 1
+    `) as Record<string, unknown>[];
+    const cached = cachedRows[0];
+    if (cached && String(cached.recipe_ids_hash) === hash && Array.isArray(cached.steps_json)) {
+      return {
+        projectId: proj.id,
+        projectTitle: proj.title,
+        startHour: proj.startHour,
+        startMin: proj.startMin,
+        steps: cached.steps_json as TimesheetStep[],
+        doneStepIds: Array.isArray(cached.done_step_ids)
+          ? cached.done_step_ids.map(String)
+          : [],
+        cached: true,
+        recipeCount: proj.recipeIds.length,
+      };
+    }
+  }
+
+  // Load full details for all recipes in the project
+  const details = (await Promise.all(proj.recipeIds.map((id) => getRecipeDetail(id)))).filter(
+    (d): d is NonNullable<typeof d> => Boolean(d),
+  );
+
+  const recipeContexts = details.map((d) => {
+    const flatSteps: { idx: number; text: string }[] = [];
+    for (const sec of d.instructions) {
+      for (const st of sec.steps) {
+        flatSteps.push({ idx: flatSteps.length, text: st });
+      }
+    }
+    return {
+      recipeId: d.id,
+      title: d.title,
+      short: shortTitle(d.title),
+      totalMinutes: d.totalMinutes,
+      ingredients: d.ingredients.map((i) => i.rawText).slice(0, 30),
+      steps: flatSteps.map((s) => `[${s.idx}] ${s.text}`),
+    };
+  });
+
+  const resp = await openRouterComplete({
+    model: getFastModel(),
+    temperature: 0.2,
+    responseFormat: { type: 'json_object' },
+    messages: [
+      {
+        role: 'system',
+        content: `You are an expert line-cook expediter creating a calm, realistic, interleaved cooking timesheet so all dishes finish hot together.
+Return ONLY valid JSON:
+{
+  "steps": [
+    {
+      "id": "t1",
+      "offset": 0,
+      "recipeId": 123,
+      "stepIdx": 0,
+      "title": "Start cranberry beans on back burner",
+      "desc": "Brief 1-sentence reminder of what to do right now, faithful to the original recipe.",
+      "timers": [{"label": "Cranberry beans", "sec": 4800}]
+    }
+  ]
+}
+
+Rules:
+- Interleave dishes intelligently: start long hands-off braises/simmers first, handle oven temperature conflicts (e.g. rest meat while cranking oven for roasted veg), and schedule quick finishing steps last.
+- "offset" is integer minutes from start (starting at 0, strictly non-decreasing).
+- "recipeId" MUST be one of the provided recipeIds, and "stepIdx" MUST be a valid 0-based index from that recipe's steps list.
+- "title" is a crisp 4–8 word action header.
+- "desc" summarizes the real recipe's action accurately (do NOT invent ingredients or temperatures not in the recipe).
+- "timers" contains only real cook/bake/simmer/rest durations mentioned in that step (empty array [] if none). "sec" is integer seconds; "label" is 2–4 words.
+- Keep the total timeline clean and scannable (typically 5–14 cards total).`,
+      },
+      {
+        role: 'user',
+        content: JSON.stringify({ recipes: recipeContexts }),
+      },
+    ],
+  });
+
+  const content = resp?.choices?.[0]?.message?.content || '{"steps":[]}';
+  const parsed = extractJsonObject<{ steps?: unknown[] }>(content);
+  const rawSteps = Array.isArray(parsed?.steps) ? parsed.steps : [];
+
+  const validMap = new Map(details.map((d) => [d.id, d]));
+  const cleanSteps: TimesheetStep[] = [];
+  for (let i = 0; i < rawSteps.length; i++) {
+    const obj = rawSteps[i] as Record<string, unknown>;
+    if (!obj || typeof obj !== 'object') continue;
+    const rid = Number(obj.recipeId);
+    const rec = validMap.get(rid);
+    if (!rec) continue;
+    const stepCount = rec.instructions.reduce((acc, s) => acc + s.steps.length, 0);
+    const stepIdx = Math.max(0, Math.min(stepCount - 1, Math.floor(Number(obj.stepIdx) || 0)));
+    const offset = Math.max(0, Math.round(Number(obj.offset) || 0));
+    const timers = Array.isArray(obj.timers)
+      ? obj.timers
+          .map((tm: unknown) => {
+            const t = tm as Record<string, unknown>;
+            const sec = Math.round(Number(t?.sec) || 0);
+            const label = typeof t?.label === 'string' ? t.label.trim().slice(0, 50) : '';
+            return sec >= 15 && label ? { label, sec } : null;
+          })
+          .filter((x): x is { label: string; sec: number } => Boolean(x))
+      : [];
+
+    cleanSteps.push({
+      id: typeof obj.id === 'string' && obj.id ? obj.id : `t${i + 1}`,
+      offset,
+      recipeId: rid,
+      recipeShort: shortTitle(rec.title),
+      stepIdx,
+      title: typeof obj.title === 'string' && obj.title.trim() ? obj.title.trim() : rec.title,
+      desc: typeof obj.desc === 'string' ? obj.desc.trim() : '',
+      timers,
+    });
+  }
+
+  cleanSteps.sort((a, b) => a.offset - b.offset);
+
+  await sql`
+    INSERT INTO cook_timesheets (project_id, recipe_ids_hash, steps_json, done_step_ids, generated_at)
+    VALUES (${proj.id}, ${hash}, ${JSON.stringify(cleanSteps)}::jsonb, '{}'::text[], NOW())
+    ON CONFLICT (project_id)
+    DO UPDATE SET
+      recipe_ids_hash = EXCLUDED.recipe_ids_hash,
+      steps_json = EXCLUDED.steps_json,
+      done_step_ids = CASE
+        WHEN cook_timesheets.recipe_ids_hash = EXCLUDED.recipe_ids_hash AND NOT ${force}
+        THEN cook_timesheets.done_step_ids
+        ELSE '{}'::text[]
+      END,
+      generated_at = NOW()
+  `;
+
+  return {
+    projectId: proj.id,
+    projectTitle: proj.title,
+    startHour: proj.startHour,
+    startMin: proj.startMin,
+    steps: cleanSteps,
+    doneStepIds: [],
+    cached: false,
+    recipeCount: proj.recipeIds.length,
+  };
+}
+
+export async function toggleCookStepDone(
+  projectId: string,
+  stepId: string,
+  done: boolean,
+): Promise<string[]> {
+  const sql = getSql();
+  const rows = (await sql`
+    SELECT done_step_ids FROM cook_timesheets WHERE project_id = ${projectId}
+  `) as Record<string, unknown>[];
+  const current = new Set<string>(
+    Array.isArray(rows[0]?.done_step_ids) ? rows[0].done_step_ids.map(String) : [],
+  );
+  if (done) current.add(stepId);
+  else current.delete(stepId);
+
+  const arr = Array.from(current);
+  await sql`
+    UPDATE cook_timesheets SET done_step_ids = ${arr}::text[] WHERE project_id = ${projectId}
+  `;
+  return arr;
+}

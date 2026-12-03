@@ -1,0 +1,267 @@
+'use client';
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { fmtDur } from '@/lib/format';
+import type { KitchenTimer } from '@/lib/types';
+
+export function playChime() {
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    [880, 1174.66, 1318.5].forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.value = freq;
+      const t = ctx.currentTime + i * 0.14;
+      gain.gain.setValueAtTime(0.001, t);
+      gain.gain.exponentialRampToValueAtTime(0.18, t + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.45);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.48);
+    });
+  } catch {
+    // AudioContext blocked until user gesture
+  }
+}
+
+export function getRemainingSec(t: KitchenTimer, nowMs: number): number {
+  if (t.status === 'done') return 0;
+  if (t.status === 'paused') return Math.max(0, t.pausedRemainingSec ?? 0);
+  if (!t.endsAt) return Math.max(0, t.totalSec);
+  const diff = Math.ceil((new Date(t.endsAt).getTime() - nowMs) / 1000);
+  return Math.max(0, diff);
+}
+
+export function useTimers(initialTimers: KitchenTimer[], onToast: (msg: string) => void) {
+  const [timers, setTimers] = useState<KitchenTimer[]>(initialTimers);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const rangIdsRef = useRef<Set<string>>(
+    new Set(initialTimers.filter((t) => t.status === 'done').map((t) => t.id)),
+  );
+
+  const syncFromServer = useCallback(async () => {
+    try {
+      const res = await fetch('/api/timers', { cache: 'no-store' });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (Array.isArray(data.timers)) {
+        setTimers(data.timers);
+      }
+    } catch {
+      // ignore transient network errors
+    }
+  }, []);
+
+  // Tick every 500ms based on real wall clock (zero drift on mobile Safari backgrounding)
+  useEffect(() => {
+    const id = setInterval(() => {
+      const now = Date.now();
+      setNowMs(now);
+
+      setTimers((prev) => {
+        let changed = false;
+        const newlyDone: KitchenTimer[] = [];
+        const next = prev.map((t) => {
+          if (t.status === 'running' && t.endsAt && new Date(t.endsAt).getTime() <= now) {
+            changed = true;
+            const doneTimer: KitchenTimer = { ...t, status: 'done', pausedRemainingSec: 0 };
+            if (!rangIdsRef.current.has(t.id)) {
+              rangIdsRef.current.add(t.id);
+              newlyDone.push(doneTimer);
+            }
+            return doneTimer;
+          }
+          return t;
+        });
+
+        if (newlyDone.length > 0) {
+          playChime();
+          for (const dt of newlyDone) {
+            fetch('/api/timers', {
+              method: 'PATCH',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ id: dt.id, action: 'mark_done' }),
+            }).catch(() => {});
+            if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+              try {
+                new Notification('Timer done · Kitchen', {
+                  body: dt.label,
+                  icon: '/icon.svg',
+                });
+              } catch {
+                // ignore
+              }
+            }
+          }
+        }
+
+        return changed ? next : prev;
+      });
+    }, 500);
+    return () => clearInterval(id);
+  }, []);
+
+  // Cross-device sync on visibility / focus + periodic poll
+  useEffect(() => {
+    const onVis = () => {
+      if (document.visibilityState === 'visible') {
+        setNowMs(Date.now());
+        syncFromServer();
+      }
+    };
+    window.addEventListener('focus', onVis);
+    document.addEventListener('visibilitychange', onVis);
+    const poll = setInterval(syncFromServer, 15000);
+    return () => {
+      window.removeEventListener('focus', onVis);
+      document.removeEventListener('visibilitychange', onVis);
+      clearInterval(poll);
+    };
+  }, [syncFromServer]);
+
+  const startTimer = useCallback(
+    async (input: { label: string; sec: number; recipeId?: number | null; stepIdx?: number | null }) => {
+      // Request notification permission politely on first timer start
+      if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
+        Notification.requestPermission().catch(() => {});
+      }
+
+      const tempId = `tmr-opt-${Date.now()}`;
+      const endsAt = new Date(Date.now() + input.sec * 1000).toISOString();
+      const existing = timers.find((t) => t.label === input.label && t.status !== 'done');
+      if (!existing) {
+        setTimers((prev) => [
+          {
+            id: tempId,
+            label: input.label,
+            recipeId: input.recipeId ?? null,
+            stepIdx: input.stepIdx ?? null,
+            totalSec: input.sec,
+            endsAt,
+            pausedRemainingSec: null,
+            status: 'running',
+          },
+          ...prev,
+        ]);
+      }
+      onToast(existing ? `Running · ${input.label}` : `Timer started · ${fmtDur(input.sec)}`);
+
+      try {
+        const res = await fetch('/api/timers', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(input),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data.timers)) setTimers(data.timers);
+        }
+      } catch {
+        syncFromServer();
+      }
+    },
+    [timers, onToast, syncFromServer],
+  );
+
+  const toggleTimer = useCallback(
+    async (id: string) => {
+      const now = Date.now();
+      setTimers((prev) =>
+        prev.map((t) => {
+          if (t.id !== id || t.status === 'done') return t;
+          if (t.status === 'running') {
+            return {
+              ...t,
+              status: 'paused',
+              pausedRemainingSec: getRemainingSec(t, now),
+              endsAt: null,
+            };
+          }
+          const rem = Math.max(1, t.pausedRemainingSec ?? 60);
+          return {
+            ...t,
+            status: 'running',
+            endsAt: new Date(now + rem * 1000).toISOString(),
+            pausedRemainingSec: null,
+          };
+        }),
+      );
+      try {
+        const res = await fetch('/api/timers', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id, action: 'toggle' }),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data.timers)) setTimers(data.timers);
+        }
+      } catch {
+        syncFromServer();
+      }
+    },
+    [syncFromServer],
+  );
+
+  const addMinutes = useCallback(
+    async (id: string, minutes: number) => {
+      const addSec = minutes * 60;
+      const now = Date.now();
+      rangIdsRef.current.delete(id);
+      setTimers((prev) =>
+        prev.map((t) => {
+          if (t.id !== id) return t;
+          const rem = getRemainingSec(t, now) + addSec;
+          return {
+            ...t,
+            status: 'running',
+            totalSec: t.totalSec + addSec,
+            endsAt: new Date(now + rem * 1000).toISOString(),
+            pausedRemainingSec: null,
+          };
+        }),
+      );
+      try {
+        const res = await fetch('/api/timers', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id, action: 'add_minutes', minutes }),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data.timers)) setTimers(data.timers);
+        }
+      } catch {
+        syncFromServer();
+      }
+    },
+    [syncFromServer],
+  );
+
+  const deleteTimer = useCallback(
+    async (id: string) => {
+      rangIdsRef.current.delete(id);
+      setTimers((prev) => prev.filter((t) => t.id !== id));
+      try {
+        const res = await fetch(`/api/timers?id=${encodeURIComponent(id)}`, {
+          method: 'DELETE',
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data.timers)) setTimers(data.timers);
+        }
+      } catch {
+        syncFromServer();
+      }
+    },
+    [syncFromServer],
+  );
+
+  return { timers, nowMs, startTimer, toggleTimer, addMinutes, deleteTimer, syncFromServer };
+}

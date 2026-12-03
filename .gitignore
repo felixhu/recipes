@@ -20,3 +20,7 @@ PLAN.md
 index/
 .vercel
 .env*
+web/node_modules/
+web/.next/
+web/next-env.d.ts
+*.tsbuildinfo
