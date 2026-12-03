@@ -376,34 +376,20 @@ export function ProjectsView({
       >
         <div className="proj-row-head">
           <div className="card-title">{p.title}</div>
-          <div className="proj-row-actions">
+          {isAct ? (
+            <span className="active-tag">Active</span>
+          ) : (
             <button
               type="button"
-              className={`proj-share-btn ${p.shareToken ? 'is-shared' : ''}`}
+              className="link-btn"
               onClick={(e) => {
                 e.stopPropagation();
-                setShareProjectId(p.id);
+                onActivateProject(p.id);
               }}
-              aria-label={`Share ${p.title}`}
-              title={p.shareToken ? 'Shared link active' : 'Share Shopping & Cook'}
             >
-              {IC.share}
+              Make active
             </button>
-            {isAct ? (
-              <span className="active-tag">Active</span>
-            ) : (
-              <button
-                type="button"
-                className="link-btn"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onActivateProject(p.id);
-                }}
-              >
-                Make active
-              </button>
-            )}
-          </div>
+          )}
         </div>
         {p.recipes.length > 0 ? (
           <>
