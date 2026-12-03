@@ -1,6 +1,7 @@
 import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { SESSION_COOKIE, verifySessionToken } from '@/lib/auth';
+import { getCachedCookPayload } from '@/lib/cook';
 import { getSql } from '@/lib/db';
 import { listProjects } from '@/lib/queries';
 import { CambridgeApp } from '@/components/CambridgeApp';
@@ -45,5 +46,13 @@ export default async function HomePage() {
   }
 
   const [projects, timers] = await Promise.all([listProjects(), loadInitialTimers()]);
-  return <CambridgeApp initialProjects={projects} initialTimers={timers} />;
+  const activeProj = projects.find((p) => p.isActive) || projects[0] || null;
+  const initialCook = activeProj ? await getCachedCookPayload(activeProj) : null;
+  return (
+    <CambridgeApp
+      initialProjects={projects}
+      initialTimers={timers}
+      initialCook={initialCook}
+    />
+  );
 }

@@ -1,6 +1,9 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { NextRequest, NextResponse, after } from 'next/server';
+import { warmCookTimesheet } from '@/lib/cook';
 import { getSql } from '@/lib/db';
 import { getProjectMessages, listProjects } from '@/lib/queries';
+
+export const maxDuration = 60;
 
 export async function GET(
   _req: NextRequest,
@@ -31,6 +34,7 @@ export async function PATCH(
     const { id } = await context.params;
     const body = await req.json();
     const sql = getSql();
+    let shouldWarmCook = false;
 
     if (typeof body.title === 'string') {
       const title = body.title.trim().slice(0, 120) || 'New project';
@@ -40,6 +44,7 @@ export async function PATCH(
     if (body.isActive === true) {
       await sql`UPDATE projects SET is_active = FALSE WHERE is_active = TRUE`;
       await sql`UPDATE projects SET is_active = TRUE, updated_at = NOW() WHERE id = ${id}`;
+      shouldWarmCook = true;
     }
 
     if (typeof body.startHour === 'number' && typeof body.startMin === 'number') {
@@ -72,6 +77,7 @@ export async function PATCH(
         `;
       }
       await sql`UPDATE projects SET updated_at = NOW() WHERE id = ${id}`;
+      shouldWarmCook = true;
     }
 
     if (typeof body.addRecipeId === 'number') {
@@ -86,6 +92,7 @@ export async function PATCH(
         ON CONFLICT DO NOTHING
       `;
       await sql`UPDATE projects SET updated_at = NOW() WHERE id = ${id}`;
+      shouldWarmCook = true;
     }
 
     if (Array.isArray(body.recipeIds)) {
@@ -101,10 +108,14 @@ export async function PATCH(
         `;
       }
       await sql`UPDATE projects SET updated_at = NOW() WHERE id = ${id}`;
+      shouldWarmCook = true;
     }
 
     const projects = await listProjects();
     const project = projects.find((p) => p.id === id);
+    if (shouldWarmCook && project) {
+      after(() => warmCookTimesheet(project));
+    }
     return NextResponse.json({ project, projects });
   } catch (err) {
     console.error('PATCH /api/projects/[id] error:', err);

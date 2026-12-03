@@ -1,10 +1,24 @@
 import { getSql } from '@/lib/db';
-import { shortTitle } from '@/lib/format';
+import { computeRecipeIdsHash, shortTitle } from '@/lib/format';
 import { extractJsonObject, getFastModel, openRouterComplete } from '@/lib/openrouter';
 import { getRecipeDetail } from '@/lib/queries';
-import type { CookPayload, ProjectItem, TimesheetStep } from '@/lib/types';
+import type { CookPayload, ProjectItem, RecipeSummary, TimesheetStep } from '@/lib/types';
 
-export async function buildCookPayload(proj: ProjectItem, force = false): Promise<CookPayload> {
+type CookProjectRef = Pick<
+  ProjectItem,
+  'id' | 'title' | 'startHour' | 'startMin' | 'recipeIds'
+> & { recipes?: RecipeSummary[] };
+
+const inFlightBuilds = new Map<string, Promise<CookPayload>>();
+
+/**
+ * Fast DB-only cache lookup for a project's cooking timesheet.
+ * Never triggers an LLM call; returns null if not cached for the current recipe set.
+ */
+export async function getCachedCookPayload(
+  proj: CookProjectRef,
+): Promise<CookPayload | null> {
+  const hash = computeRecipeIdsHash(proj.recipeIds);
   if (proj.recipeIds.length === 0) {
     return {
       projectId: proj.id,
@@ -15,35 +29,50 @@ export async function buildCookPayload(proj: ProjectItem, force = false): Promis
       doneStepIds: [],
       cached: true,
       recipeCount: 0,
+      recipeIdsHash: hash,
+      ...(proj.recipes ? { recipes: proj.recipes } : {}),
     };
   }
 
-  const hash = [...proj.recipeIds].sort((a, b) => a - b).join(',');
   const sql = getSql();
-
-  if (!force) {
-    const cachedRows = (await sql`
-      SELECT recipe_ids_hash, steps_json, done_step_ids
-      FROM cook_timesheets
-      WHERE project_id = ${proj.id}
-      LIMIT 1
-    `) as Record<string, unknown>[];
-    const cached = cachedRows[0];
-    if (cached && String(cached.recipe_ids_hash) === hash && Array.isArray(cached.steps_json)) {
-      return {
-        projectId: proj.id,
-        projectTitle: proj.title,
-        startHour: proj.startHour,
-        startMin: proj.startMin,
-        steps: cached.steps_json as TimesheetStep[],
-        doneStepIds: Array.isArray(cached.done_step_ids)
-          ? cached.done_step_ids.map(String)
-          : [],
-        cached: true,
-        recipeCount: proj.recipeIds.length,
-      };
-    }
+  const cachedRows = (await sql`
+    SELECT recipe_ids_hash, steps_json, done_step_ids
+    FROM cook_timesheets
+    WHERE project_id = ${proj.id}
+    LIMIT 1
+  `) as Record<string, unknown>[];
+  const cached = cachedRows[0];
+  if (
+    cached &&
+    String(cached.recipe_ids_hash) === hash &&
+    Array.isArray(cached.steps_json) &&
+    cached.steps_json.length > 0
+  ) {
+    return {
+      projectId: proj.id,
+      projectTitle: proj.title,
+      startHour: proj.startHour,
+      startMin: proj.startMin,
+      steps: cached.steps_json as TimesheetStep[],
+      doneStepIds: Array.isArray(cached.done_step_ids)
+        ? cached.done_step_ids.map(String)
+        : [],
+      cached: true,
+      recipeCount: proj.recipeIds.length,
+      recipeIdsHash: hash,
+      ...(proj.recipes ? { recipes: proj.recipes } : {}),
+    };
   }
+
+  return null;
+}
+
+async function generateAndCacheCookPayload(
+  proj: CookProjectRef,
+  hash: string,
+  force: boolean,
+): Promise<CookPayload> {
+  const sql = getSql();
 
   // Load full details for all recipes in the project
   const details = (await Promise.all(proj.recipeIds.map((id) => getRecipeDetail(id)))).filter(
@@ -146,20 +175,30 @@ Rules:
 
   cleanSteps.sort((a, b) => a.offset - b.offset);
 
-  await sql`
-    INSERT INTO cook_timesheets (project_id, recipe_ids_hash, steps_json, done_step_ids, generated_at)
-    VALUES (${proj.id}, ${hash}, ${JSON.stringify(cleanSteps)}::jsonb, '{}'::text[], NOW())
-    ON CONFLICT (project_id)
-    DO UPDATE SET
-      recipe_ids_hash = EXCLUDED.recipe_ids_hash,
-      steps_json = EXCLUDED.steps_json,
-      done_step_ids = CASE
-        WHEN cook_timesheets.recipe_ids_hash = EXCLUDED.recipe_ids_hash AND NOT ${force}
-        THEN cook_timesheets.done_step_ids
-        ELSE '{}'::text[]
-      END,
-      generated_at = NOW()
-  `;
+  // Guard against race conditions: only persist if the project's recipe set hasn't changed while generating.
+  if (cleanSteps.length > 0) {
+    const currentRows = (await sql`
+      SELECT recipe_id FROM project_recipes WHERE project_id = ${proj.id}
+    `) as Record<string, unknown>[];
+    const currentHash = computeRecipeIdsHash(currentRows.map((r) => Number(r.recipe_id)));
+
+    if (currentHash === hash) {
+      await sql`
+        INSERT INTO cook_timesheets (project_id, recipe_ids_hash, steps_json, done_step_ids, generated_at)
+        VALUES (${proj.id}, ${hash}, ${JSON.stringify(cleanSteps)}::jsonb, '{}'::text[], NOW())
+        ON CONFLICT (project_id)
+        DO UPDATE SET
+          recipe_ids_hash = EXCLUDED.recipe_ids_hash,
+          steps_json = EXCLUDED.steps_json,
+          done_step_ids = CASE
+            WHEN cook_timesheets.recipe_ids_hash = EXCLUDED.recipe_ids_hash AND NOT ${force}
+            THEN cook_timesheets.done_step_ids
+            ELSE '{}'::text[]
+          END,
+          generated_at = NOW()
+      `;
+    }
+  }
 
   return {
     projectId: proj.id,
@@ -170,7 +209,108 @@ Rules:
     doneStepIds: [],
     cached: false,
     recipeCount: proj.recipeIds.length,
+    recipeIdsHash: hash,
   };
+}
+
+export async function buildCookPayload(
+  proj: CookProjectRef,
+  force = false,
+): Promise<CookPayload> {
+  const hash = computeRecipeIdsHash(proj.recipeIds);
+  if (proj.recipeIds.length === 0) {
+    return {
+      projectId: proj.id,
+      projectTitle: proj.title,
+      startHour: proj.startHour,
+      startMin: proj.startMin,
+      steps: [],
+      doneStepIds: [],
+      cached: true,
+      recipeCount: 0,
+      recipeIdsHash: hash,
+    };
+  }
+
+  if (!force) {
+    const cached = await getCachedCookPayload(proj);
+    if (cached) return cached;
+
+    const inflightKey = `${proj.id}:${hash}`;
+    const existing = inFlightBuilds.get(inflightKey);
+    if (existing) {
+      const res = await existing;
+      return {
+        ...res,
+        projectTitle: proj.title,
+        startHour: proj.startHour,
+        startMin: proj.startMin,
+      };
+    }
+
+    const promise = generateAndCacheCookPayload(proj, hash, false).finally(() => {
+      if (inFlightBuilds.get(inflightKey) === promise) {
+        inFlightBuilds.delete(inflightKey);
+      }
+    });
+    inFlightBuilds.set(inflightKey, promise);
+    return promise;
+  }
+
+  return generateAndCacheCookPayload(proj, hash, true);
+}
+
+/**
+ * Ensures the cook timesheet cache for a project is warm in Postgres.
+ * Safe for background execution (e.g. via Next.js `after()`): logs and swallows errors.
+ */
+export async function warmCookTimesheet(proj: CookProjectRef): Promise<void> {
+  try {
+    if (proj.recipeIds.length === 0) {
+      const sql = getSql();
+      await sql`DELETE FROM cook_timesheets WHERE project_id = ${proj.id}`;
+      return;
+    }
+    await buildCookPayload(proj, false);
+  } catch (err) {
+    console.error(`warmCookTimesheet failed for project ${proj.id}:`, err);
+  }
+}
+
+/**
+ * Loads the latest project recipes from Postgres and warms its cook timesheet cache.
+ */
+export async function warmCookTimesheetByProjectId(projectId: string): Promise<void> {
+  try {
+    const sql = getSql();
+    const [projRows, prRows] = await Promise.all([
+      sql`
+        SELECT id, title, start_hour, start_min
+        FROM projects
+        WHERE id = ${projectId}
+        LIMIT 1
+      ` as Promise<Record<string, unknown>[]>,
+      sql`
+        SELECT recipe_id
+        FROM project_recipes
+        WHERE project_id = ${projectId}
+        ORDER BY position ASC, added_at ASC
+      ` as Promise<Record<string, unknown>[]>,
+    ]);
+
+    const p = projRows[0];
+    if (!p) return;
+
+    await warmCookTimesheet({
+      id: String(p.id),
+      title: String(p.title),
+      startHour: Number(p.start_hour ?? 17),
+      startMin: Number(p.start_min ?? 0),
+      recipeIds: prRows.map((r) => Number(r.recipe_id)),
+    });
+  } catch (err) {
+    console.error(`warmCookTimesheetByProjectId failed for project ${projectId}:`, err);
+  }
 }
 
 export async function toggleCookStepDone(

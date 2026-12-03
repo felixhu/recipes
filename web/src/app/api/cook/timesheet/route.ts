@@ -20,7 +20,7 @@ export async function GET(req: NextRequest) {
     }
 
     const payload = await buildCookPayload(proj, force);
-    return NextResponse.json(payload);
+    return NextResponse.json({ ...payload, recipes: proj.recipes });
   } catch (err) {
     console.error('GET /api/cook/timesheet error:', err);
     return NextResponse.json({ error: 'Failed to build timesheet' }, { status: 500 });

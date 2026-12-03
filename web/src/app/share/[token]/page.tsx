@@ -1,8 +1,11 @@
 import type { Metadata } from 'next';
+import { after } from 'next/server';
 import { SharedProjectApp } from '@/components/SharedProjectApp';
+import { getCachedCookPayload, warmCookTimesheet } from '@/lib/cook';
 import { getProjectByShareToken } from '@/lib/share';
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
 
 export async function generateMetadata({
   params,
@@ -48,6 +51,17 @@ export default async function SharedProjectPage({
   }
 
   const initialTab = query.tab === 'cook' ? 'cook' : 'shopping';
+  const initialCook = await getCachedCookPayload(project);
+  if (!initialCook && project.recipeIds.length > 0) {
+    after(() => warmCookTimesheet(project));
+  }
 
-  return <SharedProjectApp project={project} shareToken={token} initialTab={initialTab} />;
+  return (
+    <SharedProjectApp
+      project={project}
+      shareToken={token}
+      initialTab={initialTab}
+      initialCook={initialCook}
+    />
+  );
 }

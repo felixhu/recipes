@@ -1,3 +1,9 @@
+export function computeRecipeIdsHash(recipeIds: number[]): string {
+  return Array.from(new Set(recipeIds))
+    .sort((a, b) => a - b)
+    .join(',');
+}
+
 export function shortTitle(title: string): string {
   const clean = title.trim();
   if (clean.length <= 26) return clean;

@@ -1,7 +1,10 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { NextRequest, NextResponse, after } from 'next/server';
+import { warmCookTimesheet } from '@/lib/cook';
 import { getSql } from '@/lib/db';
 import { listProjects } from '@/lib/queries';
 import { ensureShareTokenColumn, generateShareToken } from '@/lib/share';
+
+export const maxDuration = 60;
 
 export async function POST(
   req: NextRequest,
@@ -36,6 +39,9 @@ export async function POST(
 
     const projects = await listProjects();
     const project = projects.find((p) => p.id === id) || null;
+    if (project && project.recipeIds.length > 0) {
+      after(() => warmCookTimesheet(project));
+    }
     return NextResponse.json({ shareToken, project, projects });
   } catch (err) {
     console.error('POST /api/projects/[id]/share error:', err);

@@ -1,26 +1,29 @@
 'use client';
 
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { CookView } from '@/components/CookView';
 import { IC } from '@/components/Icons';
 import { RecipeView } from '@/components/RecipeView';
 import { ShoppingView } from '@/components/ShoppingView';
 import { TimerDock, TimerSheet } from '@/components/TimerDockAndSheet';
 import { useTimers } from '@/components/useTimers';
-import type { ProjectItem } from '@/lib/types';
+import type { CookPayload, ProjectItem } from '@/lib/types';
 
 interface SharedProjectAppProps {
   project: ProjectItem;
   shareToken: string;
   initialTab?: 'shopping' | 'cook';
+  initialCook?: CookPayload | null;
 }
 
 export function SharedProjectApp({
   project,
   shareToken,
   initialTab = 'shopping',
+  initialCook = null,
 }: SharedProjectAppProps) {
   const [tab, setTab] = useState<'shopping' | 'cook'>(initialTab);
+  const [cookData, setCookData] = useState<CookPayload | null>(initialCook);
   const [recipeSheet, setRecipeSheet] = useState<{
     recipeId: number;
     focusStepIdx: number | null;
@@ -41,6 +44,21 @@ export function SharedProjectApp({
     showToast,
     { localOnly: true, storageKey: `ck_shared_timers_${shareToken}` },
   );
+
+  // If the shared project's cook timesheet wasn't cached yet on SSR, prefetch it quietly while on Shopping
+  useEffect(() => {
+    if (cookData || project.recipeIds.length === 0 || tab === 'cook') return;
+    let cancelled = false;
+    fetch(`/api/share/${encodeURIComponent(shareToken)}/cook`, { cache: 'no-store' })
+      .then((res) => (res.ok ? (res.json() as Promise<CookPayload>) : null))
+      .then((payload) => {
+        if (!cancelled && payload) setCookData(payload);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [cookData, project.recipeIds.length, shareToken, tab]);
 
   return (
     <div className="app-shell">
@@ -115,6 +133,9 @@ export function SharedProjectApp({
           <CookView
             activeProjectId={project.id}
             activeProjectRecipeIds={project.recipeIds}
+            activeProjectRecipes={project.recipes}
+            initialData={cookData}
+            onDataChange={setCookData}
             shareToken={shareToken}
             timers={timers}
             nowMs={nowMs}

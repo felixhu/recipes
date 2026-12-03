@@ -985,15 +985,91 @@ button, a, [role="button"] {
 }
 
 /* ==========================================================================
-   Cook Tab — Interleaved Timesheet
+   Cook Tab — Recipes in Project & Cooking Plan
    ========================================================================== */
+.cook-section + .cook-section {
+  margin-top: 26px;
+}
+.cook-section-title {
+  font-family: var(--font-display);
+  letter-spacing: -.02em;
+  font-size: 20px;
+  font-weight: 900;
+  line-height: 1.15;
+  margin: 0 0 12px;
+}
+.cook-recipes-list {
+  border: 1.5px solid var(--ink);
+  border-radius: 14px;
+  background: var(--paper);
+  overflow: hidden;
+}
+.cook-recipe-row {
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--rule);
+  background: transparent;
+  transition: background .12s;
+}
+.cook-recipe-row:last-child {
+  border-bottom: none;
+}
+.cook-recipe-row:hover {
+  background: var(--paper-2);
+}
+.cook-recipe-row:active {
+  background: var(--paper-3);
+}
+@media (min-width: 860px) {
+  .cook-recipe-row.is-active {
+    background: var(--paper-2);
+  }
+  .cook-recipe-row.is-active .cook-recipe-chev {
+    color: var(--orange);
+  }
+}
+.cook-recipe-info {
+  min-width: 0;
+  flex: 1;
+}
+.cook-recipe-title {
+  font-family: var(--font-display);
+  font-size: 14.5px;
+  font-weight: 800;
+  line-height: 1.25;
+  color: var(--ink);
+}
+.cook-recipe-meta {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-faint);
+  margin-top: 3px;
+}
+.cook-recipe-chev {
+  flex: none;
+  display: inline-flex;
+  color: var(--ink-faint);
+  transform: rotate(-90deg);
+  transition: color .12s, transform .12s;
+}
+.cook-recipe-row:hover .cook-recipe-chev {
+  color: var(--ink);
+  transform: rotate(-90deg) translateY(2px);
+}
+
 .cook-subbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 10px;
-  margin: -8px 0 20px;
+  margin: 0 0 16px;
   padding-bottom: 14px;
   border-bottom: 1px solid var(--rule);
 }

@@ -1,4 +1,5 @@
-import { NextRequest } from 'next/server';
+import { NextRequest, after } from 'next/server';
+import { warmCookTimesheetByProjectId } from '@/lib/cook';
 import { getSql } from '@/lib/db';
 import {
   getProjectMessages,
@@ -184,6 +185,7 @@ export async function POST(req: NextRequest) {
 
   const history = await getProjectMessages(projectId);
 
+  let warmPromise: Promise<void> | null = null;
   const encoder = new TextEncoder();
   const stream = new ReadableStream({
     async start(controller) {
@@ -371,6 +373,8 @@ ${currentSetDesc}`;
                     ON CONFLICT DO NOTHING
                   `;
                 }
+                // Warm the cook timesheet cache in parallel while the reply streams
+                warmPromise = warmCookTimesheetByProjectId(projectId);
               }
 
               if (
@@ -490,6 +494,12 @@ ${currentSetDesc}`;
         controller.close();
       }
     },
+  });
+
+  after(async () => {
+    if (warmPromise) {
+      await warmPromise;
+    }
   });
 
   return new Response(stream, {

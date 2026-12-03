@@ -135,10 +135,12 @@ export interface CookPayload {
   projectTitle: string;
   startHour: number;
   startMin: number;
+  recipes?: RecipeSummary[];
   steps: TimesheetStep[];
   doneStepIds: string[];
   cached: boolean;
   recipeCount: number;
+  recipeIdsHash?: string;
 }
 
 export interface KitchenTimer {

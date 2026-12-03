@@ -16,7 +16,7 @@ export async function GET(
       return NextResponse.json({ error: 'Shared project not found' }, { status: 404 });
     }
     const payload = await buildCookPayload(proj, false);
-    return NextResponse.json(payload);
+    return NextResponse.json({ ...payload, recipes: proj.recipes });
   } catch (err) {
     console.error('GET /api/share/[token]/cook error:', err);
     return NextResponse.json({ error: 'Failed to load timesheet' }, { status: 500 });

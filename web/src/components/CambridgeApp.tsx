@@ -9,17 +9,25 @@ import { RecipeView } from '@/components/RecipeView';
 import { ShoppingView } from '@/components/ShoppingView';
 import { TimerDock, TimerSheet } from '@/components/TimerDockAndSheet';
 import { useTimers } from '@/components/useTimers';
-import type { KitchenTimer, ProjectItem, RecipeDetail } from '@/lib/types';
+import type { CookPayload, KitchenTimer, ProjectItem, RecipeDetail } from '@/lib/types';
 
 interface CambridgeAppProps {
   initialProjects: ProjectItem[];
   initialTimers: KitchenTimer[];
+  initialCook?: CookPayload | null;
 }
 
-export function CambridgeApp({ initialProjects, initialTimers }: CambridgeAppProps) {
+export function CambridgeApp({
+  initialProjects,
+  initialTimers,
+  initialCook = null,
+}: CambridgeAppProps) {
   const router = useRouter();
   const [tab, setTab] = useState<'projects' | 'shopping' | 'cook'>('projects');
   const [projects, setProjects] = useState<ProjectItem[]>(initialProjects);
+  const [cookCache, setCookCache] = useState<Record<string, CookPayload>>(() =>
+    initialCook ? { [initialCook.projectId]: initialCook } : {},
+  );
   const [openProjectId, setOpenProjectId] = useState<string | null>(null);
   const [recipeSheet, setRecipeSheet] = useState<{
     recipeId: number;
@@ -227,6 +235,11 @@ export function CambridgeApp({ initialProjects, initialTimers }: CambridgeAppPro
           <CookView
             activeProjectId={activeProjectId}
             activeProjectRecipeIds={activeProj?.recipeIds || []}
+            activeProjectRecipes={activeProj?.recipes || []}
+            initialData={cookCache[activeProjectId] ?? null}
+            onDataChange={(payload) =>
+              setCookCache((prev) => ({ ...prev, [payload.projectId]: payload }))
+            }
             timers={timers}
             nowMs={nowMs}
             onStartTimer={startTimer}
