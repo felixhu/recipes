@@ -13,6 +13,8 @@ interface CookViewProps {
   activeProjectRecipes?: RecipeSummary[];
   initialData?: CookPayload | null;
   onDataChange?: (payload: CookPayload) => void;
+  recipeCache?: Record<number, RecipeDetail>;
+  onCacheRecipe?: (recipe: RecipeDetail) => void;
   shareToken?: string;
   timers: KitchenTimer[];
   nowMs: number;
@@ -34,6 +36,8 @@ export function CookView({
   activeProjectRecipes = [],
   initialData = null,
   onDataChange,
+  recipeCache,
+  onCacheRecipe,
   shareToken,
   timers,
   nowMs,
@@ -500,6 +504,8 @@ export function CookView({
             <RecipeView
               recipeId={pinnedRecipe.recipeId}
               focusStepIdx={pinnedRecipe.focusStepIdx}
+              cachedRecipe={recipeCache?.[pinnedRecipe.recipeId] ?? null}
+              onCacheRecipe={onCacheRecipe}
               shareToken={shareToken}
               readOnly={Boolean(shareToken)}
               timers={timers}

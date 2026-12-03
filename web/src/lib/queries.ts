@@ -59,117 +59,168 @@ export async function getRecipeSummariesByIds(ids: number[]): Promise<RecipeSumm
   return ids.map((id) => byId.get(id)).filter((x): x is RecipeSummary => Boolean(x));
 }
 
-export async function getRecipeDetail(id: number): Promise<RecipeDetail | null> {
-  const sql = getSql();
-  const rows = await sql`
-    SELECT
-      r.id, r.title, r.author, r.source_site, r.kind,
-      r.total_minutes, r.estimated_minutes, r.yield_text,
-      r.effort, r.rating, r.times_cooked, r.last_cooked_at, r.role,
-      r.description, r.cuisine, r.category, r.source_url,
-      r.chapter, r.pages, r.instructions, r.source_notes, r.step_timers,
-      (SELECT COUNT(*)::int FROM recipe_feedback rf WHERE rf.recipe_id = r.id) AS feedback_count
-    FROM recipes r
-    WHERE r.id = ${id}
-    LIMIT 1
-  `;
-  const row = (rows as Record<string, unknown>[])[0];
-  if (!row) return null;
+export async function getRecipeDetailsByIds(
+  ids: number[],
+  opts?: { stripPrivate?: boolean },
+): Promise<RecipeDetail[]> {
+  const uniqueIds = Array.from(
+    new Set(ids.filter((n) => Number.isInteger(n) && n > 0)),
+  );
+  if (uniqueIds.length === 0) return [];
 
-  const [ingRows, fbRows, linkRows] = await Promise.all([
+  const stripPrivate = Boolean(opts?.stripPrivate);
+  const sql = getSql();
+
+  const [recipeRows, ingRows, fbRows, linkRows] = await Promise.all([
     sql`
       SELECT
-        ri.id, ri.position, ri.raw_text, ri.quantity, ri.unit, ri.prep, ri.optional,
+        r.id, r.title, r.author, r.source_site, r.kind,
+        r.total_minutes, r.estimated_minutes, r.yield_text,
+        r.effort, r.rating, r.times_cooked, r.last_cooked_at, r.role,
+        r.description, r.cuisine, r.category, r.source_url,
+        r.chapter, r.pages, r.instructions, r.source_notes, r.step_timers,
+        (SELECT COUNT(*)::int FROM recipe_feedback rf WHERE rf.recipe_id = r.id) AS feedback_count
+      FROM recipes r
+      WHERE r.id = ANY(${uniqueIds}::bigint[])
+    ` as Promise<Record<string, unknown>[]>,
+    sql`
+      SELECT
+        ri.recipe_id, ri.id, ri.position, ri.raw_text, ri.quantity, ri.unit, ri.prep, ri.optional,
         ri.ingredient_id, i.name AS canonical_name, i.aisle,
         COALESCE(i.is_staple, false) AS is_staple, i.preferred_brand
       FROM recipe_ingredients ri
       LEFT JOIN ingredients i ON i.id = ri.ingredient_id
-      WHERE ri.recipe_id = ${id}
-      ORDER BY ri.position ASC, ri.id ASC
-    `,
-    sql`
-      SELECT id, kind, comment, created_at
-      FROM recipe_feedback
-      WHERE recipe_id = ${id}
-      ORDER BY created_at DESC, id DESC
-    `,
+      WHERE ri.recipe_id = ANY(${uniqueIds}::bigint[])
+      ORDER BY ri.recipe_id ASC, ri.position ASC, ri.id ASC
+    ` as Promise<Record<string, unknown>[]>,
+    stripPrivate
+      ? Promise.resolve([] as Record<string, unknown>[])
+      : (sql`
+          SELECT recipe_id, id, kind, comment, created_at
+          FROM recipe_feedback
+          WHERE recipe_id = ANY(${uniqueIds}::bigint[])
+          ORDER BY created_at DESC, id DESC
+        ` as Promise<Record<string, unknown>[]>),
     sql`
       SELECT
-        rl.child_recipe_id AS recipe_id, rl.relation, rl.reference_text,
+        rl.parent_recipe_id, rl.child_recipe_id AS recipe_id, rl.relation, rl.reference_text,
         c.title, c.author, COALESCE(c.total_minutes, c.estimated_minutes) AS total_minutes
       FROM recipe_links rl
       JOIN recipes c ON c.id = rl.child_recipe_id
-      WHERE rl.parent_recipe_id = ${id}
+      WHERE rl.parent_recipe_id = ANY(${uniqueIds}::bigint[])
       ORDER BY
         CASE rl.relation WHEN 'component' THEN 0 WHEN 'accompaniment' THEN 1 ELSE 2 END,
         c.title ASC
-    `,
+    ` as Promise<Record<string, unknown>[]>,
   ]);
 
-  const ingredients: RecipeIngredientRow[] = (ingRows as Record<string, unknown>[]).map((r) => ({
-    id: Number(r.id),
-    position: Number(r.position),
-    rawText: String(r.raw_text || ''),
-    quantity: r.quantity != null ? Number(r.quantity) : null,
-    unit: r.unit ? String(r.unit) : null,
-    prep: r.prep ? String(r.prep) : null,
-    optional: Boolean(r.optional),
-    ingredientId: r.ingredient_id != null ? Number(r.ingredient_id) : null,
-    canonicalName: r.canonical_name ? String(r.canonical_name) : null,
-    aisle: r.aisle ? String(r.aisle) : null,
-    isStaple: Boolean(r.is_staple),
-    preferredBrand: r.preferred_brand ? String(r.preferred_brand) : null,
-  }));
+  const ingsByRecipe = new Map<number, RecipeIngredientRow[]>();
+  for (const r of ingRows) {
+    const rid = Number(r.recipe_id);
+    const list = ingsByRecipe.get(rid) || [];
+    list.push({
+      id: Number(r.id),
+      position: Number(r.position),
+      rawText: String(r.raw_text || ''),
+      quantity: r.quantity != null ? Number(r.quantity) : null,
+      unit: r.unit ? String(r.unit) : null,
+      prep: r.prep ? String(r.prep) : null,
+      optional: Boolean(r.optional),
+      ingredientId: r.ingredient_id != null ? Number(r.ingredient_id) : null,
+      canonicalName: r.canonical_name ? String(r.canonical_name) : null,
+      aisle: r.aisle ? String(r.aisle) : null,
+      isStaple: Boolean(r.is_staple),
+      preferredBrand: r.preferred_brand ? String(r.preferred_brand) : null,
+    });
+    ingsByRecipe.set(rid, list);
+  }
 
-  const feedback: RecipeFeedbackItem[] = (fbRows as Record<string, unknown>[]).map((r) => ({
-    id: Number(r.id),
-    kind: (r.kind as RecipeFeedbackItem['kind']) || 'note',
-    comment: String(r.comment || ''),
-    createdAt: String(r.created_at),
-  }));
+  const fbByRecipe = new Map<number, RecipeFeedbackItem[]>();
+  for (const r of fbRows) {
+    const rid = Number(r.recipe_id);
+    const list = fbByRecipe.get(rid) || [];
+    list.push({
+      id: Number(r.id),
+      kind: (r.kind as RecipeFeedbackItem['kind']) || 'note',
+      comment: String(r.comment || ''),
+      createdAt: String(r.created_at),
+    });
+    fbByRecipe.set(rid, list);
+  }
 
-  const links: RecipeLinkItem[] = (linkRows as Record<string, unknown>[]).map((r) => ({
-    recipeId: Number(r.recipe_id),
-    title: String(r.title || ''),
-    author: r.author ? String(r.author) : null,
-    relation: (r.relation as RecipeLinkItem['relation']) || 'component',
-    referenceText: r.reference_text ? String(r.reference_text) : null,
-    totalMinutes: r.total_minutes != null ? Number(r.total_minutes) : null,
-  }));
+  const linksByRecipe = new Map<number, RecipeLinkItem[]>();
+  for (const r of linkRows) {
+    const pid = Number(r.parent_recipe_id);
+    const list = linksByRecipe.get(pid) || [];
+    list.push({
+      recipeId: Number(r.recipe_id),
+      title: String(r.title || ''),
+      author: r.author ? String(r.author) : null,
+      relation: (r.relation as RecipeLinkItem['relation']) || 'component',
+      referenceText: r.reference_text ? String(r.reference_text) : null,
+      totalMinutes: r.total_minutes != null ? Number(r.total_minutes) : null,
+    });
+    linksByRecipe.set(pid, list);
+  }
 
-  const rawInstructions = Array.isArray(row.instructions) ? row.instructions : [];
-  const instructions: InstructionSection[] = rawInstructions.map((sec: unknown) => {
-    const obj = (sec && typeof sec === 'object' ? sec : {}) as Record<string, unknown>;
-    return {
-      heading: obj.heading ? String(obj.heading) : null,
-      steps: Array.isArray(obj.steps) ? obj.steps.map((s) => String(s)) : [],
-    };
-  });
+  const byId = new Map<number, RecipeDetail>();
+  for (const row of recipeRows) {
+    const rid = Number(row.id);
+    const rawInstructions = Array.isArray(row.instructions) ? row.instructions : [];
+    const instructions: InstructionSection[] = rawInstructions.map((sec: unknown) => {
+      const obj = (sec && typeof sec === 'object' ? sec : {}) as Record<string, unknown>;
+      return {
+        heading: obj.heading ? String(obj.heading) : null,
+        steps: Array.isArray(obj.steps) ? obj.steps.map((s) => String(s)) : [],
+      };
+    });
 
-  const sourceNotes = Array.isArray(row.source_notes)
-    ? row.source_notes.map((n) => String(n))
-    : [];
+    const sourceNotes = Array.isArray(row.source_notes)
+      ? row.source_notes.map((n) => String(n))
+      : [];
 
-  const stepTimers = Array.isArray(row.step_timers)
-    ? (row.step_timers as StepTimerAnnotation[])
-    : null;
+    const stepTimers = Array.isArray(row.step_timers)
+      ? (row.step_timers as StepTimerAnnotation[])
+      : null;
 
-  return {
-    ...mapRecipeSummary(row),
-    description: row.description ? String(row.description) : null,
-    cuisine: row.cuisine ? String(row.cuisine) : null,
-    category: row.category ? String(row.category) : null,
-    sourceUrl: row.source_url ? String(row.source_url) : null,
-    chapter: row.chapter ? String(row.chapter) : null,
-    pages: Array.isArray(row.pages) ? row.pages.map(Number) : null,
-    lastCookedAt: row.last_cooked_at ? String(row.last_cooked_at) : null,
-    ingredients,
-    instructions,
-    sourceNotes,
-    stepTimers,
-    feedback,
-    links,
-  };
+    const summary = mapRecipeSummary(row);
+    byId.set(rid, {
+      ...summary,
+      ...(stripPrivate
+        ? {
+            rating: null,
+            timesCooked: 0,
+            feedbackCount: 0,
+          }
+        : {}),
+      description: row.description ? String(row.description) : null,
+      cuisine: row.cuisine ? String(row.cuisine) : null,
+      category: row.category ? String(row.category) : null,
+      sourceUrl: row.source_url ? String(row.source_url) : null,
+      chapter: row.chapter ? String(row.chapter) : null,
+      pages: Array.isArray(row.pages) ? row.pages.map(Number) : null,
+      lastCookedAt: stripPrivate
+        ? null
+        : row.last_cooked_at
+        ? String(row.last_cooked_at)
+        : null,
+      ingredients: ingsByRecipe.get(rid) || [],
+      instructions,
+      sourceNotes,
+      stepTimers,
+      feedback: stripPrivate ? [] : fbByRecipe.get(rid) || [],
+      links: linksByRecipe.get(rid) || [],
+    });
+  }
+
+  return ids
+    .map((id) => byId.get(id))
+    .filter((x): x is RecipeDetail => Boolean(x));
+}
+
+export async function getRecipeDetail(id: number): Promise<RecipeDetail | null> {
+  const details = await getRecipeDetailsByIds([id]);
+  return details[0] ?? null;
 }
 
 export async function listProjects(): Promise<ProjectItem[]> {

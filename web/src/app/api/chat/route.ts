@@ -3,7 +3,7 @@ import { warmCookTimesheetByProjectId } from '@/lib/cook';
 import { getSql } from '@/lib/db';
 import {
   getProjectMessages,
-  getRecipeDetail,
+  getRecipeDetailsByIds,
   getRecipeSummariesByIds,
   listProjects,
   searchRecipes,
@@ -325,9 +325,8 @@ ${currentSetDesc}`;
               const ids = Array.isArray(args.recipe_ids)
                 ? args.recipe_ids.map(Number).filter((n) => Number.isInteger(n) && n > 0).slice(0, 6)
                 : [];
-              const details = await Promise.all(ids.map((id) => getRecipeDetail(id)));
+              const details = await getRecipeDetailsByIds(ids);
               const compact = details
-                .filter((d): d is NonNullable<typeof d> => Boolean(d))
                 .map((d) => ({
                   id: d.id,
                   title: d.title,
@@ -361,7 +360,10 @@ ${currentSetDesc}`;
                 ? args.recipe_ids.map(Number).filter((n) => Number.isInteger(n) && n > 0)
                 : [];
               const uniqueIds = Array.from(new Set(rawIds)).slice(0, 8);
-              const verified = await getRecipeSummariesByIds(uniqueIds);
+              const [verified, proposedDetails] = await Promise.all([
+                getRecipeSummariesByIds(uniqueIds),
+                getRecipeDetailsByIds(uniqueIds),
+              ]);
               proposedIds = verified.map((r) => r.id);
 
               if (args.update_project_set !== false && proposedIds.length > 0) {
@@ -393,6 +395,7 @@ ${currentSetDesc}`;
 
               send('proposed', {
                 recipes: verified,
+                recipeDetails: proposedDetails,
                 title: updatedTitle,
                 updatedSet: args.update_project_set !== false && proposedIds.length > 0,
               });
@@ -471,7 +474,13 @@ ${currentSetDesc}`;
 
         const updatedProjects = await listProjects();
         const updatedProject = updatedProjects.find((p) => p.id === projectId);
-        const proposedSummaries = await getRecipeSummariesByIds(proposedIds);
+        const detailIds = Array.from(
+          new Set([...proposedIds, ...(updatedProject?.recipeIds || [])]),
+        );
+        const [proposedSummaries, recipeDetails] = await Promise.all([
+          getRecipeSummariesByIds(proposedIds),
+          detailIds.length > 0 ? getRecipeDetailsByIds(detailIds) : Promise.resolve([]),
+        ]);
 
         send('done', {
           message: {
@@ -484,6 +493,7 @@ ${currentSetDesc}`;
           },
           project: updatedProject,
           projects: updatedProjects,
+          recipeDetails,
         });
       } catch (err) {
         console.error('POST /api/chat stream error:', err);

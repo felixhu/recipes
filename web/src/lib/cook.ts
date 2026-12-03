@@ -1,7 +1,8 @@
 import { getSql } from '@/lib/db';
 import { computeRecipeIdsHash, shortTitle } from '@/lib/format';
 import { extractJsonObject, getFastModel, openRouterComplete } from '@/lib/openrouter';
-import { getRecipeDetail } from '@/lib/queries';
+import { getRecipeDetailsByIds } from '@/lib/queries';
+import { warmRecipeStepTimers } from '@/lib/recipeTimers';
 import type { CookPayload, ProjectItem, RecipeSummary, TimesheetStep } from '@/lib/types';
 
 type CookProjectRef = Pick<
@@ -74,10 +75,8 @@ async function generateAndCacheCookPayload(
 ): Promise<CookPayload> {
   const sql = getSql();
 
-  // Load full details for all recipes in the project
-  const details = (await Promise.all(proj.recipeIds.map((id) => getRecipeDetail(id)))).filter(
-    (d): d is NonNullable<typeof d> => Boolean(d),
-  );
+  // Load full details for all recipes in the project in one batched query
+  const details = await getRecipeDetailsByIds(proj.recipeIds, { stripPrivate: true });
 
   const recipeContexts = details.map((d) => {
     const flatSteps: { idx: number; text: string }[] = [];
@@ -271,7 +270,10 @@ export async function warmCookTimesheet(proj: CookProjectRef): Promise<void> {
       await sql`DELETE FROM cook_timesheets WHERE project_id = ${proj.id}`;
       return;
     }
-    await buildCookPayload(proj, false);
+    await Promise.allSettled([
+      buildCookPayload(proj, false),
+      warmRecipeStepTimers(proj.recipeIds),
+    ]);
   } catch (err) {
     console.error(`warmCookTimesheet failed for project ${proj.id}:`, err);
   }

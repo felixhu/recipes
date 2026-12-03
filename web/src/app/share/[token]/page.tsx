@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import { after } from 'next/server';
 import { SharedProjectApp } from '@/components/SharedProjectApp';
 import { getCachedCookPayload, warmCookTimesheet } from '@/lib/cook';
+import { getRecipeDetailsByIds } from '@/lib/queries';
 import { getProjectByShareToken } from '@/lib/share';
 
 export const dynamic = 'force-dynamic';
@@ -51,8 +52,14 @@ export default async function SharedProjectPage({
   }
 
   const initialTab = query.tab === 'cook' ? 'cook' : 'shopping';
-  const initialCook = await getCachedCookPayload(project);
-  if (!initialCook && project.recipeIds.length > 0) {
+  const [initialCook, initialRecipes] = await Promise.all([
+    getCachedCookPayload(project),
+    getRecipeDetailsByIds(project.recipeIds, { stripPrivate: true }),
+  ]);
+  const needsWarm =
+    project.recipeIds.length > 0 &&
+    (!initialCook || initialRecipes.some((r) => r.stepTimers === null));
+  if (needsWarm) {
     after(() => warmCookTimesheet(project));
   }
 
@@ -62,6 +69,7 @@ export default async function SharedProjectPage({
       shareToken={token}
       initialTab={initialTab}
       initialCook={initialCook}
+      initialRecipes={initialRecipes}
     />
   );
 }

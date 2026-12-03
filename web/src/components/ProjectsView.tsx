@@ -5,7 +5,7 @@ import { IC } from '@/components/Icons';
 import { RecipePickerSheet } from '@/components/RecipePickerSheet';
 import { ShareProjectSheet } from '@/components/ShareProjectSheet';
 import { fmtMinutes, formatSourceLabel } from '@/lib/format';
-import type { ProjectItem, ProjectMessage, RecipeSummary } from '@/lib/types';
+import type { ProjectItem, ProjectMessage, RecipeDetail, RecipeSummary } from '@/lib/types';
 
 interface ProjectsViewProps {
   projects: ProjectItem[];
@@ -18,6 +18,7 @@ interface ProjectsViewProps {
   onUpdateTitle: (id: string, title: string) => void;
   onToggleRecipe: (projectId: string, recipeId: number) => void;
   onProjectsRefresh: (projects: ProjectItem[]) => void;
+  onCacheRecipes?: (recipes: RecipeDetail[]) => void;
   onOpenRecipe: (recipeId: number) => void;
   onToast: (msg: string) => void;
 }
@@ -50,6 +51,7 @@ export function ProjectsView({
   onUpdateTitle,
   onToggleRecipe,
   onProjectsRefresh,
+  onCacheRecipes,
   onOpenRecipe,
   onToast,
 }: ProjectsViewProps) {
@@ -100,6 +102,9 @@ export function ProjectsView({
             ...prev,
             [effectiveProject.id]: data.messages,
           }));
+        }
+        if (!cancelled && Array.isArray(data?.recipeDetails) && data.recipeDetails.length > 0) {
+          onCacheRecipes?.(data.recipeDetails);
         }
       })
       .finally(() => {
@@ -181,6 +186,9 @@ export function ProjectsView({
                 setStreamText((prev) => prev + (data.delta || ''));
               } else if (currentEvent === 'proposed') {
                 if (Array.isArray(data.recipes)) setStreamProposed(data.recipes);
+                if (Array.isArray(data.recipeDetails) && data.recipeDetails.length > 0) {
+                  onCacheRecipes?.(data.recipeDetails);
+                }
                 if (typeof data.title === 'string' && data.title) setLocalTitle(data.title);
               } else if (currentEvent === 'done') {
                 if (data.message) {
@@ -191,6 +199,9 @@ export function ProjectsView({
                 }
                 if (Array.isArray(data.projects)) {
                   onProjectsRefresh(data.projects);
+                }
+                if (Array.isArray(data.recipeDetails) && data.recipeDetails.length > 0) {
+                  onCacheRecipes?.(data.recipeDetails);
                 }
                 setStreamText('');
                 setStreamProposed([]);

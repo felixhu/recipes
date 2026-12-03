@@ -7,13 +7,14 @@ import { RecipeView } from '@/components/RecipeView';
 import { ShoppingView } from '@/components/ShoppingView';
 import { TimerDock, TimerSheet } from '@/components/TimerDockAndSheet';
 import { useTimers } from '@/components/useTimers';
-import type { CookPayload, ProjectItem } from '@/lib/types';
+import type { CookPayload, ProjectItem, RecipeDetail } from '@/lib/types';
 
 interface SharedProjectAppProps {
   project: ProjectItem;
   shareToken: string;
   initialTab?: 'shopping' | 'cook';
   initialCook?: CookPayload | null;
+  initialRecipes?: RecipeDetail[];
 }
 
 export function SharedProjectApp({
@@ -21,9 +22,20 @@ export function SharedProjectApp({
   shareToken,
   initialTab = 'shopping',
   initialCook = null,
+  initialRecipes = [],
 }: SharedProjectAppProps) {
   const [tab, setTab] = useState<'shopping' | 'cook'>(initialTab);
   const [cookData, setCookData] = useState<CookPayload | null>(initialCook);
+  const [recipeCache, setRecipeCache] = useState<Record<number, RecipeDetail>>(() => {
+    const map: Record<number, RecipeDetail> = {};
+    for (const r of initialRecipes) {
+      map[r.id] = r;
+    }
+    return map;
+  });
+  const cacheRecipe = useCallback((rec: RecipeDetail) => {
+    setRecipeCache((prev) => ({ ...prev, [rec.id]: rec }));
+  }, []);
   const [recipeSheet, setRecipeSheet] = useState<{
     recipeId: number;
     focusStepIdx: number | null;
@@ -136,6 +148,8 @@ export function SharedProjectApp({
             activeProjectRecipes={project.recipes}
             initialData={cookData}
             onDataChange={setCookData}
+            recipeCache={recipeCache}
+            onCacheRecipe={cacheRecipe}
             shareToken={shareToken}
             timers={timers}
             nowMs={nowMs}
@@ -188,6 +202,8 @@ export function SharedProjectApp({
             <RecipeView
               recipeId={recipeSheet.recipeId}
               focusStepIdx={recipeSheet.focusStepIdx}
+              cachedRecipe={recipeCache[recipeSheet.recipeId] ?? null}
+              onCacheRecipe={cacheRecipe}
               shareToken={shareToken}
               readOnly
               timers={timers}

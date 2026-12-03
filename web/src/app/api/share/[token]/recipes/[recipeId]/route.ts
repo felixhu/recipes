@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getRecipeDetail } from '@/lib/queries';
+import { getRecipeDetailsByIds } from '@/lib/queries';
 import { getProjectByShareToken, isRecipeAccessibleInProject } from '@/lib/share';
 
 export async function GET(
@@ -23,22 +23,12 @@ export async function GET(
       return NextResponse.json({ error: 'Recipe not found' }, { status: 404 });
     }
 
-    const recipe = await getRecipeDetail(numId);
+    const [recipe] = await getRecipeDetailsByIds([numId], { stripPrivate: true });
     if (!recipe) {
       return NextResponse.json({ error: 'Recipe not found' }, { status: 404 });
     }
 
-    // Strip private household feedback/ratings/cook logs on shared links
-    return NextResponse.json({
-      recipe: {
-        ...recipe,
-        rating: null,
-        timesCooked: 0,
-        lastCookedAt: null,
-        feedbackCount: 0,
-        feedback: [],
-      },
-    });
+    return NextResponse.json({ recipe });
   } catch (err) {
     console.error('GET /api/share/[token]/recipes/[recipeId] error:', err);
     return NextResponse.json({ error: 'Failed to load recipe' }, { status: 500 });

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse, after } from 'next/server';
 import { warmCookTimesheet } from '@/lib/cook';
 import { getSql } from '@/lib/db';
-import { getProjectMessages, listProjects } from '@/lib/queries';
+import { getProjectMessages, getRecipeDetailsByIds, listProjects } from '@/lib/queries';
 
 export const maxDuration = 60;
 
@@ -19,7 +19,11 @@ export async function GET(
     if (!project) {
       return NextResponse.json({ error: 'Project not found' }, { status: 404 });
     }
-    return NextResponse.json({ project, messages });
+    const recipeDetails =
+      project.recipeIds.length > 0
+        ? await getRecipeDetailsByIds(project.recipeIds)
+        : [];
+    return NextResponse.json({ project, messages, recipeDetails });
   } catch (err) {
     console.error('GET /api/projects/[id] error:', err);
     return NextResponse.json({ error: 'Failed to load project' }, { status: 500 });
@@ -113,10 +117,14 @@ export async function PATCH(
 
     const projects = await listProjects();
     const project = projects.find((p) => p.id === id);
+    const recipeDetails =
+      shouldWarmCook && project && project.recipeIds.length > 0
+        ? await getRecipeDetailsByIds(project.recipeIds)
+        : [];
     if (shouldWarmCook && project) {
       after(() => warmCookTimesheet(project));
     }
-    return NextResponse.json({ project, projects });
+    return NextResponse.json({ project, projects, recipeDetails });
   } catch (err) {
     console.error('PATCH /api/projects/[id] error:', err);
     return NextResponse.json({ error: 'Failed to update project' }, { status: 500 });
