@@ -430,6 +430,35 @@ button, a, [role="button"] {
   justify-content: space-between;
   gap: 10px;
 }
+.proj-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+.proj-share-btn {
+  cursor: pointer;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  border: 1.5px solid var(--rule-strong);
+  background: var(--paper);
+  color: var(--ink-soft);
+  display: grid;
+  place-items: center;
+  transition: transform .12s var(--ease-pop), background .1s, border-color .1s, color .1s;
+}
+.proj-share-btn:hover {
+  border-color: var(--ink);
+  color: var(--ink);
+  background: var(--paper-2);
+}
+.proj-share-btn:active { transform: scale(.92); }
+.proj-share-btn.is-shared {
+  border-color: var(--ink);
+  background: var(--yellow);
+  color: var(--ink);
+}
 .proj-dishes {
   font-size: 13.5px;
   color: var(--ink-soft);
@@ -1602,6 +1631,59 @@ button, a, [role="button"] {
   font-size: 13px;
   font-weight: 600;
   margin-top: 10px;
+}
+
+/* Share Sheet */
+.share-lead {
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--ink-soft);
+}
+.share-url-box {
+  margin-top: 14px;
+  border: 1.5px solid var(--ink);
+  border-radius: 12px;
+  background: #fffdf8;
+  padding: 10px 12px;
+}
+.share-url-input {
+  width: 100%;
+  border: none;
+  background: transparent;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  color: var(--ink);
+}
+.share-primary-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.share-notes {
+  margin-top: 18px;
+  padding: 12px 14px 12px 28px;
+  border: 1px solid var(--rule-strong);
+  border-radius: 12px;
+  background: var(--paper-2);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ink-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.share-manage {
+  margin-top: 22px;
+  padding-top: 16px;
+  border-top: 1px solid var(--rule);
+}
+.share-manage-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
 }
 
 /* Search Picker */

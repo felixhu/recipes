@@ -38,14 +38,65 @@ export function getRemainingSec(t: KitchenTimer, nowMs: number): number {
   return Math.max(0, diff);
 }
 
-export function useTimers(initialTimers: KitchenTimer[], onToast: (msg: string) => void) {
+interface UseTimersOptions {
+  localOnly?: boolean;
+  storageKey?: string;
+}
+
+export function useTimers(
+  initialTimers: KitchenTimer[],
+  onToast: (msg: string) => void,
+  options?: UseTimersOptions,
+) {
+  const localOnly = Boolean(options?.localOnly);
+  const storageKey = options?.storageKey || '';
+
   const [timers, setTimers] = useState<KitchenTimer[]>(initialTimers);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const hydratedRef = useRef(!localOnly);
   const rangIdsRef = useRef<Set<string>>(
     new Set(initialTimers.filter((t) => t.status === 'done').map((t) => t.id)),
   );
 
+  // Hydrate local-only timers from localStorage on mount
+  useEffect(() => {
+    if (!localOnly || !storageKey) return;
+    try {
+      const raw = window.localStorage.getItem(storageKey);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          const now = Date.now();
+          const normalized: KitchenTimer[] = parsed.map((t: KitchenTimer) => {
+            if (t.status === 'running' && t.endsAt && new Date(t.endsAt).getTime() <= now) {
+              rangIdsRef.current.add(t.id);
+              return { ...t, status: 'done', pausedRemainingSec: 0 };
+            }
+            if (t.status === 'done') rangIdsRef.current.add(t.id);
+            return t;
+          });
+          setTimers(normalized);
+        }
+      }
+    } catch {
+      // ignore storage errors
+    } finally {
+      hydratedRef.current = true;
+    }
+  }, [localOnly, storageKey]);
+
+  // Persist local-only timers to localStorage whenever they change
+  useEffect(() => {
+    if (!localOnly || !storageKey || !hydratedRef.current) return;
+    try {
+      window.localStorage.setItem(storageKey, JSON.stringify(timers));
+    } catch {
+      // ignore storage errors
+    }
+  }, [localOnly, storageKey, timers]);
+
   const syncFromServer = useCallback(async () => {
+    if (localOnly) return;
     try {
       const res = await fetch('/api/timers', { cache: 'no-store' });
       if (!res.ok) return;
@@ -56,7 +107,7 @@ export function useTimers(initialTimers: KitchenTimer[], onToast: (msg: string) 
     } catch {
       // ignore transient network errors
     }
-  }, []);
+  }, [localOnly]);
 
   // Tick every 500ms based on real wall clock (zero drift on mobile Safari backgrounding)
   useEffect(() => {
@@ -83,11 +134,13 @@ export function useTimers(initialTimers: KitchenTimer[], onToast: (msg: string) 
         if (newlyDone.length > 0) {
           playChime();
           for (const dt of newlyDone) {
-            fetch('/api/timers', {
-              method: 'PATCH',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ id: dt.id, action: 'mark_done' }),
-            }).catch(() => {});
+            if (!localOnly) {
+              fetch('/api/timers', {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ id: dt.id, action: 'mark_done' }),
+              }).catch(() => {});
+            }
             if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
               try {
                 new Notification('Timer done · Kitchen', {
@@ -105,37 +158,52 @@ export function useTimers(initialTimers: KitchenTimer[], onToast: (msg: string) 
       });
     }, 500);
     return () => clearInterval(id);
-  }, []);
+  }, [localOnly]);
 
-  // Cross-device sync on visibility / focus + periodic poll
+  // Cross-device sync on visibility / focus + periodic poll (only when server-synced)
   useEffect(() => {
     const onVis = () => {
       if (document.visibilityState === 'visible') {
         setNowMs(Date.now());
-        syncFromServer();
+        if (!localOnly) syncFromServer();
       }
     };
     window.addEventListener('focus', onVis);
     document.addEventListener('visibilitychange', onVis);
-    const poll = setInterval(syncFromServer, 15000);
+    const poll = localOnly ? null : setInterval(syncFromServer, 15000);
     return () => {
       window.removeEventListener('focus', onVis);
       document.removeEventListener('visibilitychange', onVis);
-      clearInterval(poll);
+      if (poll) clearInterval(poll);
     };
-  }, [syncFromServer]);
+  }, [localOnly, syncFromServer]);
 
   const startTimer = useCallback(
     async (input: { label: string; sec: number; recipeId?: number | null; stepIdx?: number | null }) => {
-      // Request notification permission politely on first timer start
       if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
         Notification.requestPermission().catch(() => {});
       }
 
-      const tempId = `tmr-opt-${Date.now()}`;
-      const endsAt = new Date(Date.now() + input.sec * 1000).toISOString();
+      const now = Date.now();
       const existing = timers.find((t) => t.label === input.label && t.status !== 'done');
-      if (!existing) {
+      if (existing) {
+        if (existing.status === 'paused') {
+          const rem = Math.max(1, existing.pausedRemainingSec ?? input.sec);
+          const endsAt = new Date(now + rem * 1000).toISOString();
+          setTimers((prev) =>
+            prev.map((t) =>
+              t.id === existing.id
+                ? { ...t, status: 'running', endsAt, pausedRemainingSec: null }
+                : t,
+            ),
+          );
+        }
+        onToast(`Running · ${input.label}`);
+      } else {
+        const tempId = localOnly
+          ? `tmr-local-${now}-${Math.random().toString(36).slice(2, 6)}`
+          : `tmr-opt-${now}`;
+        const endsAt = new Date(now + input.sec * 1000).toISOString();
         setTimers((prev) => [
           {
             id: tempId,
@@ -149,8 +217,10 @@ export function useTimers(initialTimers: KitchenTimer[], onToast: (msg: string) 
           },
           ...prev,
         ]);
+        onToast(`Timer started · ${fmtDur(input.sec)}`);
       }
-      onToast(existing ? `Running · ${input.label}` : `Timer started · ${fmtDur(input.sec)}`);
+
+      if (localOnly) return;
 
       try {
         const res = await fetch('/api/timers', {
@@ -166,7 +236,7 @@ export function useTimers(initialTimers: KitchenTimer[], onToast: (msg: string) 
         syncFromServer();
       }
     },
-    [timers, onToast, syncFromServer],
+    [timers, localOnly, onToast, syncFromServer],
   );
 
   const toggleTimer = useCallback(
@@ -192,6 +262,7 @@ export function useTimers(initialTimers: KitchenTimer[], onToast: (msg: string) 
           };
         }),
       );
+      if (localOnly) return;
       try {
         const res = await fetch('/api/timers', {
           method: 'PATCH',
@@ -206,7 +277,7 @@ export function useTimers(initialTimers: KitchenTimer[], onToast: (msg: string) 
         syncFromServer();
       }
     },
-    [syncFromServer],
+    [localOnly, syncFromServer],
   );
 
   const addMinutes = useCallback(
@@ -227,6 +298,7 @@ export function useTimers(initialTimers: KitchenTimer[], onToast: (msg: string) 
           };
         }),
       );
+      if (localOnly) return;
       try {
         const res = await fetch('/api/timers', {
           method: 'PATCH',
@@ -241,13 +313,14 @@ export function useTimers(initialTimers: KitchenTimer[], onToast: (msg: string) 
         syncFromServer();
       }
     },
-    [syncFromServer],
+    [localOnly, syncFromServer],
   );
 
   const deleteTimer = useCallback(
     async (id: string) => {
       rangIdsRef.current.delete(id);
       setTimers((prev) => prev.filter((t) => t.id !== id));
+      if (localOnly) return;
       try {
         const res = await fetch(`/api/timers?id=${encodeURIComponent(id)}`, {
           method: 'DELETE',
@@ -260,7 +333,7 @@ export function useTimers(initialTimers: KitchenTimer[], onToast: (msg: string) 
         syncFromServer();
       }
     },
-    [syncFromServer],
+    [localOnly, syncFromServer],
   );
 
   return { timers, nowMs, startTimer, toggleTimer, addMinutes, deleteTimer, syncFromServer };

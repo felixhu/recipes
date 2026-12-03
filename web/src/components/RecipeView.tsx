@@ -9,6 +9,8 @@ import type { KitchenTimer, RecipeDetail, StepTimerAnnotation } from '@/lib/type
 interface RecipeViewProps {
   recipeId: number;
   focusStepIdx?: number | null;
+  shareToken?: string;
+  readOnly?: boolean;
   timers: KitchenTimer[];
   nowMs: number;
   onStartTimer: (input: {
@@ -88,6 +90,8 @@ function renderStepWithTimers(
 export function RecipeView({
   recipeId,
   focusStepIdx = null,
+  shareToken,
+  readOnly = false,
   timers,
   nowMs,
   onStartTimer,
@@ -114,7 +118,11 @@ export function RecipeView({
     setNotesOpen(false);
     setCheckedIngs({});
 
-    fetch(`/api/recipes/${recipeId}`)
+    const recipeUrl = shareToken
+      ? `/api/share/${encodeURIComponent(shareToken)}/recipes/${recipeId}`
+      : `/api/recipes/${recipeId}`;
+
+    fetch(recipeUrl)
       .then((r) => (r.ok ? r.json() : null))
       .then(async (data) => {
         if (cancelled || !data?.recipe) {
@@ -125,8 +133,8 @@ export function RecipeView({
         setRecipe(rec);
         setLoading(false);
 
-        // If LLM step timer extraction hasn't run for this recipe yet, run once and cache in DB
-        if (rec.stepTimers === null && rec.instructions.some((s) => s.steps.length > 0)) {
+        // If LLM step timer extraction hasn't run for this recipe yet, run once and cache in DB (authenticated mode only)
+        if (!shareToken && rec.stepTimers === null && rec.instructions.some((s) => s.steps.length > 0)) {
           setExtractingTimers(true);
           try {
             const tr = await fetch(`/api/recipes/${recipeId}/timers`, { method: 'POST' });
@@ -150,7 +158,7 @@ export function RecipeView({
     return () => {
       cancelled = true;
     };
-  }, [recipeId]);
+  }, [recipeId, shareToken]);
 
   useEffect(() => {
     if (!loading && typeof focusStepIdx === 'number') {
@@ -293,18 +301,20 @@ export function RecipeView({
           <div className="card-meta">{metaParts.join(' · ')}</div>
         </div>
         <div className="sheet-head-actions">
-          <button
-            type="button"
-            className={`btn-small ${notesOpen ? 'ink' : ''}`}
-            onClick={() => setNotesOpen((v) => !v)}
-            title="Notes & star rating"
-          >
-            {IC.note}
-            <span>Notes</span>
-            {recipe.feedback.length > 0 && (
-              <span className="badge-count">{recipe.feedback.length}</span>
-            )}
-          </button>
+          {!readOnly && (
+            <button
+              type="button"
+              className={`btn-small ${notesOpen ? 'ink' : ''}`}
+              onClick={() => setNotesOpen((v) => !v)}
+              title="Notes & star rating"
+            >
+              {IC.note}
+              <span>Notes</span>
+              {recipe.feedback.length > 0 && (
+                <span className="badge-count">{recipe.feedback.length}</span>
+              )}
+            </button>
+          )}
           {onClose && !inline && (
             <button className="sheet-close" onClick={onClose} aria-label="Close">
               {IC.close}
@@ -314,7 +324,7 @@ export function RecipeView({
       </div>
 
       {/* Expandable Notes & Rating Panel */}
-      {notesOpen && (
+      {!readOnly && notesOpen && (
         <div className="notes-panel">
           <div className="star-row">
             <div className="stars" role="group" aria-label="Star rating">

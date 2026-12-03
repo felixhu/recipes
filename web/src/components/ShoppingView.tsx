@@ -6,6 +6,7 @@ import type { ShoppingLineItem, ShoppingPayload } from '@/lib/types';
 
 interface ShoppingViewProps {
   activeProjectId: string;
+  shareToken?: string;
   onOpenRecipe: (recipeId: number) => void;
   onToast: (msg: string) => void;
 }
@@ -22,16 +23,28 @@ const AISLE_ORDER = [
   'Extras',
 ];
 
-export function ShoppingView({ activeProjectId, onOpenRecipe, onToast }: ShoppingViewProps) {
+export function ShoppingView({
+  activeProjectId,
+  shareToken,
+  onOpenRecipe,
+  onToast,
+}: ShoppingViewProps) {
   const [data, setData] = useState<ShoppingPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [shopView, setShopView] = useState<'aisle' | 'recipe'>('aisle');
   const [hideChecked, setHideChecked] = useState(false);
   const [newItem, setNewItem] = useState('');
 
+  const apiBase = shareToken
+    ? `/api/share/${encodeURIComponent(shareToken)}/shopping`
+    : '/api/shopping';
+
   const load = useCallback(async () => {
     try {
-      const res = await fetch(`/api/shopping?projectId=${encodeURIComponent(activeProjectId)}`, {
+      const url = shareToken
+        ? apiBase
+        : `/api/shopping?projectId=${encodeURIComponent(activeProjectId)}`;
+      const res = await fetch(url, {
         cache: 'no-store',
       });
       if (res.ok) {
@@ -40,7 +53,7 @@ export function ShoppingView({ activeProjectId, onOpenRecipe, onToast }: Shoppin
     } finally {
       setLoading(false);
     }
-  }, [activeProjectId]);
+  }, [activeProjectId, apiBase, shareToken]);
 
   useEffect(() => {
     setLoading(true);
@@ -62,12 +75,17 @@ export function ShoppingView({ activeProjectId, onOpenRecipe, onToast }: Shoppin
       items: data.items.map((x) => (x.key === item.key ? { ...x, checked: nextChecked } : x)),
     });
 
-    await fetch('/api/shopping', {
+    await fetch(apiBase, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(
         item.customId
-          ? { action: 'toggle_custom', id: item.customId, checked: nextChecked }
+          ? {
+              action: 'toggle_custom',
+              projectId: data.projectId,
+              id: item.customId,
+              checked: nextChecked,
+            }
           : { action: 'toggle', projectId: data.projectId, itemKey: item.key, checked: nextChecked },
       ),
     }).catch(() => load());
@@ -77,7 +95,7 @@ export function ShoppingView({ activeProjectId, onOpenRecipe, onToast }: Shoppin
     if (!data || !newItem.trim()) return;
     const name = newItem.trim();
     setNewItem('');
-    const res = await fetch('/api/shopping', {
+    const res = await fetch(apiBase, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action: 'add_custom', projectId: data.projectId, name }),
@@ -196,7 +214,9 @@ export function ShoppingView({ activeProjectId, onOpenRecipe, onToast }: Shoppin
 
       {all.length === 0 ? (
         <div className="empty-msg">
-          No recipes in {data.projectTitle} yet. Add dishes in Projects to build your grocery list.
+          {shareToken
+            ? `No recipes in ${data.projectTitle} yet.`
+            : `No recipes in ${data.projectTitle} yet. Add dishes in Projects to build your grocery list.`}
         </div>
       ) : groups.length === 0 ? (
         <div className="empty-msg">Everything checked off.</div>

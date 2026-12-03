@@ -10,6 +10,7 @@ import type { CookPayload, KitchenTimer, RecipeDetail } from '@/lib/types';
 interface CookViewProps {
   activeProjectId: string;
   activeProjectRecipeIds: number[];
+  shareToken?: string;
   timers: KitchenTimer[];
   nowMs: number;
   onStartTimer: (input: {
@@ -19,14 +20,15 @@ interface CookViewProps {
     stepIdx?: number | null;
   }) => void;
   onOpenRecipeMobile: (recipeId: number, focusStepIdx?: number | null) => void;
-  onAddRecipeToActive: (recipeId: number) => void;
-  onRecipeUpdated: (recipe: RecipeDetail) => void;
+  onAddRecipeToActive?: (recipeId: number) => void;
+  onRecipeUpdated?: (recipe: RecipeDetail) => void;
   onToast: (msg: string) => void;
 }
 
 export function CookView({
   activeProjectId,
   activeProjectRecipeIds,
+  shareToken,
   timers,
   nowMs,
   onStartTimer,
@@ -46,16 +48,16 @@ export function CookView({
   const wakeRef = useRef<{ release: () => Promise<void> } | null>(null);
 
   const load = useCallback(
-    async (force = false) => {
+    async (force = false, silent = false) => {
       if (force) setRegenerating(true);
-      else setLoading(true);
+      else if (!silent) setLoading(true);
       try {
-        const res = await fetch(
-          `/api/cook/timesheet?projectId=${encodeURIComponent(activeProjectId)}${
-            force ? '&force=1' : ''
-          }`,
-          { cache: 'no-store' },
-        );
+        const url = shareToken
+          ? `/api/share/${encodeURIComponent(shareToken)}/cook`
+          : `/api/cook/timesheet?projectId=${encodeURIComponent(activeProjectId)}${
+              force ? '&force=1' : ''
+            }`;
+        const res = await fetch(url, { cache: 'no-store' });
         if (res.ok) {
           const payload: CookPayload = await res.json();
           setData(payload);
@@ -74,15 +76,22 @@ export function CookView({
           if (force) onToast('Timesheet regenerated');
         }
       } finally {
-        setLoading(false);
+        if (!silent) setLoading(false);
         setRegenerating(false);
       }
     },
-    [activeProjectId, onToast],
+    [activeProjectId, shareToken, onToast],
   );
 
   useEffect(() => {
     load(false);
+    const onFocus = () => load(false, true);
+    window.addEventListener('focus', onFocus);
+    const poll = setInterval(() => load(false, true), 20000);
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      clearInterval(poll);
+    };
   }, [load, activeProjectRecipeIds.join(',')]);
 
   // Release Screen Wake Lock on unmount
@@ -124,7 +133,10 @@ export function CookView({
     const nextH = Math.floor(total / 60);
     const nextM = total % 60;
     setData({ ...data, startHour: nextH, startMin: nextM });
-    await fetch(`/api/projects/${encodeURIComponent(data.projectId)}`, {
+    const url = shareToken
+      ? `/api/share/${encodeURIComponent(shareToken)}/cook`
+      : `/api/projects/${encodeURIComponent(data.projectId)}`;
+    await fetch(url, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ startHour: nextH, startMin: nextM }),
@@ -139,7 +151,10 @@ export function CookView({
       : [...data.doneStepIds, stepId];
     setData({ ...data, doneStepIds: nextDoneIds });
 
-    await fetch('/api/cook/timesheet', {
+    const url = shareToken
+      ? `/api/share/${encodeURIComponent(shareToken)}/cook`
+      : '/api/cook/timesheet';
+    await fetch(url, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ projectId: data.projectId, stepId, done: !isDone }),
@@ -185,7 +200,9 @@ export function CookView({
 
         {steps.length === 0 ? (
           <div className="empty-msg">
-            Add recipes in your active project to synthesize an interleaved cooking timesheet.
+            {shareToken
+              ? `No recipes in ${data.projectTitle} yet.`
+              : 'Add recipes in your active project to synthesize an interleaved cooking timesheet.'}
           </div>
         ) : (
           <>
@@ -224,16 +241,18 @@ export function CookView({
                   {IC.sun}
                   <span>{wakeActive ? 'Awake' : 'Wake'}</span>
                 </button>
-                <button
-                  type="button"
-                  className="btn-small"
-                  disabled={regenerating}
-                  onClick={() => load(true)}
-                  title="Regenerate timesheet"
-                >
-                  {IC.refresh}
-                  <span>{regenerating ? 'Building…' : 'Rebuild'}</span>
-                </button>
+                {!shareToken && (
+                  <button
+                    type="button"
+                    className="btn-small"
+                    disabled={regenerating}
+                    onClick={() => load(true)}
+                    title="Regenerate timesheet"
+                  >
+                    {IC.refresh}
+                    <span>{regenerating ? 'Building…' : 'Rebuild'}</span>
+                  </button>
+                )}
               </div>
             </div>
 
@@ -362,13 +381,15 @@ export function CookView({
             <RecipeView
               recipeId={pinnedRecipe.recipeId}
               focusStepIdx={pinnedRecipe.focusStepIdx}
+              shareToken={shareToken}
+              readOnly={Boolean(shareToken)}
               timers={timers}
               nowMs={nowMs}
               onStartTimer={onStartTimer}
               onOpenRecipe={(rid, idx) =>
                 setPinnedRecipe({ recipeId: rid, focusStepIdx: idx ?? null })
               }
-              onAddToActiveProject={onAddRecipeToActive}
+              onAddToActiveProject={shareToken ? undefined : onAddRecipeToActive}
               activeProjectRecipeIds={activeProjectRecipeIds}
               onRecipeUpdated={onRecipeUpdated}
               onToast={onToast}

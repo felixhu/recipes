@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { IC } from '@/components/Icons';
 import { RecipePickerSheet } from '@/components/RecipePickerSheet';
+import { ShareProjectSheet } from '@/components/ShareProjectSheet';
 import { fmtMinutes, formatSourceLabel } from '@/lib/format';
 import type { ProjectItem, ProjectMessage, RecipeSummary } from '@/lib/types';
 
@@ -56,6 +57,7 @@ export function ProjectsView({
   const [loadingChat, setLoadingChat] = useState(false);
   const [planOpen, setPlanOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [shareProjectId, setShareProjectId] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
   const [streamStatus, setStreamStatus] = useState('');
@@ -80,6 +82,9 @@ export function ProjectsView({
   // On desktop, always show a selected project on the right (fallback to activeProj)
   const effectiveProject =
     (openProjectId ? projects.find((p) => p.id === openProjectId) : null) || activeProj;
+  const shareProject = shareProjectId
+    ? projects.find((p) => p.id === shareProjectId) || null
+    : null;
 
   useEffect(() => {
     if (!effectiveProject) return;
@@ -371,20 +376,34 @@ export function ProjectsView({
       >
         <div className="proj-row-head">
           <div className="card-title">{p.title}</div>
-          {isAct ? (
-            <span className="active-tag">Active</span>
-          ) : (
+          <div className="proj-row-actions">
             <button
               type="button"
-              className="link-btn"
+              className={`proj-share-btn ${p.shareToken ? 'is-shared' : ''}`}
               onClick={(e) => {
                 e.stopPropagation();
-                onActivateProject(p.id);
+                setShareProjectId(p.id);
               }}
+              aria-label={`Share ${p.title}`}
+              title={p.shareToken ? 'Shared link active' : 'Share Shopping & Cook'}
             >
-              Make active
+              {IC.share}
             </button>
-          )}
+            {isAct ? (
+              <span className="active-tag">Active</span>
+            ) : (
+              <button
+                type="button"
+                className="link-btn"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onActivateProject(p.id);
+                }}
+              >
+                Make active
+              </button>
+            )}
+          </div>
         </div>
         {p.recipes.length > 0 ? (
           <>
@@ -448,6 +467,15 @@ export function ProjectsView({
           </button>
           <span className="kicker desktop-only">Planning session</span>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <button
+              type="button"
+              className={`btn-small ${effectiveProject.shareToken ? 'yellow' : ''}`}
+              onClick={() => setShareProjectId(effectiveProject.id)}
+              title="Share Shopping & Cook link"
+            >
+              {IC.share}
+              <span>{effectiveProject.shareToken ? 'Shared' : 'Share'}</span>
+            </button>
             {effectiveProject.id === activeProjectId ? (
               <span className="active-tag">Active</span>
             ) : (
@@ -763,6 +791,18 @@ export function ProjectsView({
             <button
               type="button"
               role="menuitem"
+              className="ctx-menu-item"
+              onClick={() => {
+                setProjectMenu(null);
+                setShareProjectId(menuProject.id);
+              }}
+            >
+              {IC.share}
+              <span>{menuProject.shareToken ? 'Manage share link' : 'Share project'}</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
               className="ctx-menu-item is-danger"
               disabled={!canDeleteProject}
               onClick={() => {
@@ -828,6 +868,17 @@ export function ProjectsView({
               )}
               <button
                 type="button"
+                className="proj-action-btn"
+                onClick={() => {
+                  setProjectMenu(null);
+                  setShareProjectId(menuProject.id);
+                }}
+              >
+                {IC.share}
+                <span>{menuProject.shareToken ? 'Manage share link' : 'Share project'}</span>
+              </button>
+              <button
+                type="button"
                 className="proj-action-btn is-danger"
                 disabled={!canDeleteProject}
                 onClick={() => {
@@ -850,6 +901,15 @@ export function ProjectsView({
             </div>
           </div>
         </div>
+      )}
+
+      {shareProject && (
+        <ShareProjectSheet
+          project={shareProject}
+          onProjectsRefresh={onProjectsRefresh}
+          onClose={() => setShareProjectId(null)}
+          onToast={onToast}
+        />
       )}
     </>
   );
