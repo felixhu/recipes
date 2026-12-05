@@ -138,12 +138,17 @@ export async function getCachedCookPayload(
     Array.isArray(cached.steps_json) &&
     cached.steps_json.length > 0
   ) {
+    const titleById = new Map((proj.recipes ?? []).map((r) => [r.id, r.title]));
+    const steps = (cached.steps_json as TimesheetStep[]).map((st) => {
+      const fullTitle = titleById.get(st.recipeId) || st.recipeTitle;
+      return fullTitle ? { ...st, recipeTitle: fullTitle } : st;
+    });
     return {
       projectId: proj.id,
       projectTitle: proj.title,
       startHour: proj.startHour,
       startMin: proj.startMin,
-      steps: cached.steps_json as TimesheetStep[],
+      steps,
       doneStepIds: Array.isArray(cached.done_step_ids)
         ? cached.done_step_ids.map(String)
         : [],
@@ -280,6 +285,7 @@ Rules:
       id: typeof obj.id === 'string' && obj.id ? obj.id : `t${i + 1}`,
       offset,
       recipeId: rid,
+      recipeTitle: rec.title,
       recipeShort: shortTitle(rec.title),
       stepIdx,
       title: typeof obj.title === 'string' && obj.title.trim() ? obj.title.trim() : rec.title,

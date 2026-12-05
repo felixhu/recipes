@@ -167,6 +167,7 @@ export interface TimesheetStep {
   id: string;
   offset: number;
   recipeId: number;
+  recipeTitle?: string;
   recipeShort: string;
   stepIdx: number;
   title: string;

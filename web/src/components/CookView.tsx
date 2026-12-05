@@ -279,6 +279,13 @@ export function CookView({
     (Boolean(shareToken) ||
       computeRecipeIdsHash(data!.recipes.map((r) => r.id)) === recipeHash);
   const projectRecipes = dataMatchesProject ? data!.recipes! : activeProjectRecipes;
+  const recipeTitleById = new Map<number, string>();
+  for (const r of activeProjectRecipes) {
+    recipeTitleById.set(r.id, r.title);
+  }
+  for (const r of projectRecipes) {
+    recipeTitleById.set(r.id, r.title);
+  }
 
   const recipesSection = (
     <section className="cook-section">
@@ -441,10 +448,19 @@ export function CookView({
             const done = data.doneStepIds.includes(st.id);
             const curr = idx === firstUndone;
             const clock = fmtWall(data.startHour, data.startMin, st.offset);
+            const recipeTitle =
+              recipeTitleById.get(st.recipeId) || st.recipeTitle || st.recipeShort;
 
             if (done) {
               return (
                 <div key={st.id} className="ts-row is-done">
+                  <div
+                    className="ts-top"
+                    onClick={() => handleStepClick(st.recipeId, st.stepIdx)}
+                  >
+                    <span className="ts-dish">{recipeTitle}</span>
+                    <span className="ts-clock">{clock}</span>
+                  </div>
                   <div className="ts-main" style={{ alignItems: 'center' }}>
                     <button
                       type="button"
@@ -460,17 +476,8 @@ export function CookView({
                     <div
                       className="ts-body"
                       onClick={() => handleStepClick(st.recipeId, st.stepIdx)}
-                      style={{
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        alignItems: 'baseline',
-                        gap: 10,
-                      }}
                     >
                       <span className="ts-title">{st.title}</span>
-                      <span className="mono muted" style={{ fontSize: 11, flex: 'none' }}>
-                        {clock}
-                      </span>
                     </div>
                   </div>
                 </div>
@@ -479,9 +486,12 @@ export function CookView({
 
             return (
               <div key={st.id} className={`ts-row ${curr ? 'is-current' : ''}`}>
-                <div className="ts-top">
+                <div
+                  className="ts-top"
+                  onClick={() => handleStepClick(st.recipeId, st.stepIdx)}
+                >
+                  <span className="ts-dish">{recipeTitle}</span>
                   <span className="ts-clock">{clock}</span>
-                  <span className="ts-dish">{st.recipeShort}</span>
                 </div>
                 <div className="ts-main">
                   <button
