@@ -18,8 +18,8 @@ interface ProjectsViewProps {
   onUpdateTitle: (id: string, title: string) => void;
   onToggleRecipe: (projectId: string, recipeId: number) => void;
   onProjectsRefresh: (projects: ProjectItem[]) => void;
-  onCacheRecipes?: (recipes: RecipeDetail[]) => void;
-  onOpenRecipe: (recipeId: number) => void;
+  onCacheRecipes?: (recipes: RecipeDetail[], projectId?: string | null) => void;
+  onOpenRecipe: (recipeId: number, projectId?: string | null) => void;
   onToast: (msg: string) => void;
 }
 
@@ -128,7 +128,7 @@ export function ProjectsView({
           }));
         }
         if (!cancelled && Array.isArray(data?.recipeDetails) && data.recipeDetails.length > 0) {
-          onCacheRecipes?.(data.recipeDetails);
+          onCacheRecipes?.(data.recipeDetails, effectiveProject.id);
         }
       })
       .finally(() => {
@@ -563,7 +563,7 @@ export function ProjectsView({
                 <div
                   key={r.id}
                   className="plan-item-row"
-                  onClick={() => onOpenRecipe(r.id)}
+                  onClick={() => onOpenRecipe(r.id, effectiveProject.id)}
                 >
                   <div style={{ minWidth: 0 }}>
                     <div className="plan-item-title">{r.title}</div>
@@ -663,7 +663,7 @@ export function ProjectsView({
                           <div
                             key={r.id}
                             className="chat-rec-row"
-                            onClick={() => onOpenRecipe(r.id)}
+                            onClick={() => onOpenRecipe(r.id, effectiveProject.id)}
                           >
                             <div style={{ minWidth: 0 }}>
                               <div className="chat-rec-title">{r.title}</div>
@@ -704,7 +704,7 @@ export function ProjectsView({
                       <div
                         key={r.id}
                         className="chat-rec-row"
-                        onClick={() => onOpenRecipe(r.id)}
+                        onClick={() => onOpenRecipe(r.id, effectiveProject.id)}
                       >
                         <div style={{ minWidth: 0 }}>
                           <div className="chat-rec-title">{r.title}</div>

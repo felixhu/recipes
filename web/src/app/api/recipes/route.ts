@@ -17,7 +17,8 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ recipes: [] });
     }
 
-    const recipes = await getRecipeDetailsByIds(ids);
+    const projectId = req.nextUrl.searchParams.get('projectId') || undefined;
+    const recipes = await getRecipeDetailsByIds(ids, { projectId });
     return NextResponse.json({ recipes });
   } catch (err) {
     console.error('GET /api/recipes error:', err);

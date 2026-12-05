@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { IC } from '@/components/Icons';
 import { RecipeView } from '@/components/RecipeView';
 import { getRemainingSec } from '@/components/useTimers';
-import { fmtClock, fmtDur, fmtMinutes, fmtWall, formatSourceLabel, computeRecipeIdsHash } from '@/lib/format';
+import { fmtClock, fmtDur, fmtMinutes, fmtWall, formatSourceLabel, computeRecipeIdsHash, recipeCacheKey } from '@/lib/format';
 import type { CookPayload, KitchenTimer, RecipeDetail, RecipeSummary } from '@/lib/types';
 
 interface CookViewProps {
@@ -13,8 +13,8 @@ interface CookViewProps {
   activeProjectRecipes?: RecipeSummary[];
   initialData?: CookPayload | null;
   onDataChange?: (payload: CookPayload) => void;
-  recipeCache?: Record<number, RecipeDetail>;
-  onCacheRecipe?: (recipe: RecipeDetail) => void;
+  recipeCache?: Record<string, RecipeDetail>;
+  onCacheRecipe?: (recipe: RecipeDetail, projectId?: string | null) => void;
   shareToken?: string;
   timers: KitchenTimer[];
   nowMs: number;
@@ -26,7 +26,7 @@ interface CookViewProps {
   }) => void;
   onOpenRecipeMobile: (recipeId: number, focusStepIdx?: number | null) => void;
   onAddRecipeToActive?: (recipeId: number) => void;
-  onRecipeUpdated?: (recipe: RecipeDetail) => void;
+  onRecipeUpdated?: (recipe: RecipeDetail, projectId?: string | null) => void;
   onToast: (msg: string) => void;
 }
 
@@ -312,8 +312,18 @@ export function CookView({
                 onClick={() => handleRecipeClick(r.id)}
               >
                 <div className="cook-recipe-info">
-                  <div className="cook-recipe-title">{r.title}</div>
+                  <div className="cook-recipe-title">
+                    <span>{r.title}</span>
+                    {r.adjustedSummary && (
+                      <span className="adjusted-pill" title={r.adjustedSummary}>
+                        Adjusted
+                      </span>
+                    )}
+                  </div>
                   {meta && <div className="cook-recipe-meta">{meta}</div>}
+                  {r.adjustedSummary && (
+                    <div className="cook-recipe-adjusted-note">{r.adjustedSummary}</div>
+                  )}
                 </div>
                 <span className="cook-recipe-chev" aria-hidden="true">
                   {IC.chev}
@@ -558,8 +568,19 @@ export function CookView({
           {pinnedRecipe ? (
             <RecipeView
               recipeId={pinnedRecipe.recipeId}
+              projectId={activeProjectId}
+              inProject={activeProjectRecipeIds.includes(pinnedRecipe.recipeId)}
               focusStepIdx={pinnedRecipe.focusStepIdx}
-              cachedRecipe={recipeCache?.[pinnedRecipe.recipeId] ?? null}
+              cachedRecipe={
+                recipeCache?.[
+                  recipeCacheKey(
+                    pinnedRecipe.recipeId,
+                    activeProjectRecipeIds.includes(pinnedRecipe.recipeId)
+                      ? activeProjectId
+                      : null,
+                  )
+                ] ?? null
+              }
               onCacheRecipe={onCacheRecipe}
               shareToken={shareToken}
               readOnly={Boolean(shareToken)}

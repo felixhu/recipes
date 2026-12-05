@@ -12,6 +12,46 @@ export interface RecipeSummary {
   timesCooked: number;
   role: string;
   feedbackCount: number;
+  adjustedSummary?: string | null;
+}
+
+export interface AdjustedIngredient {
+  position: number;
+  rawText: string;
+  quantity: number | null;
+  unit: string | null;
+  prep: string | null;
+  optional: boolean;
+  ingredientId: number | null;
+  canonicalName: string | null;
+  aisle: string | null;
+  isStaple: boolean;
+  preferredBrand: string | null;
+}
+
+export interface ProjectRecipeAdjustmentHistoryItem {
+  prompt: string;
+  summary: string;
+  createdAt: string;
+}
+
+export interface ProjectRecipeAdjustment {
+  summary: string;
+  yieldText: string | null;
+  totalMinutes: number | null;
+  ingredients: AdjustedIngredient[];
+  instructions: InstructionSection[];
+  stepTimers: StepTimerAnnotation[];
+  history: ProjectRecipeAdjustmentHistoryItem[];
+  updatedAt: string;
+}
+
+export interface RecipeOriginalSnapshot {
+  yieldText: string | null;
+  totalMinutes: number | null;
+  ingredients: RecipeIngredientRow[];
+  instructions: InstructionSection[];
+  stepTimers: StepTimerAnnotation[] | null;
 }
 
 export interface InstructionSection {
@@ -71,6 +111,8 @@ export interface RecipeDetail extends RecipeSummary {
   stepTimers: StepTimerAnnotation[] | null;
   feedback: RecipeFeedbackItem[];
   links: RecipeLinkItem[];
+  adjustment?: ProjectRecipeAdjustment | null;
+  originalSnapshot?: RecipeOriginalSnapshot | null;
 }
 
 export interface ProjectMessage {
@@ -153,3 +195,4 @@ export interface KitchenTimer {
   pausedRemainingSec: number | null;
   status: 'running' | 'paused' | 'done';
 }
+

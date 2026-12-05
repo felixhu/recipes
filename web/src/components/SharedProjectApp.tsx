@@ -7,6 +7,7 @@ import { RecipeView } from '@/components/RecipeView';
 import { ShoppingView } from '@/components/ShoppingView';
 import { TimerDock, TimerSheet } from '@/components/TimerDockAndSheet';
 import { useTimers } from '@/components/useTimers';
+import { recipeCacheKey } from '@/lib/format';
 import type { CookPayload, ProjectItem, RecipeDetail } from '@/lib/types';
 
 interface SharedProjectAppProps {
@@ -26,16 +27,22 @@ export function SharedProjectApp({
 }: SharedProjectAppProps) {
   const [tab, setTab] = useState<'shopping' | 'cook'>(initialTab);
   const [cookData, setCookData] = useState<CookPayload | null>(initialCook);
-  const [recipeCache, setRecipeCache] = useState<Record<number, RecipeDetail>>(() => {
-    const map: Record<number, RecipeDetail> = {};
+  const [recipeCache, setRecipeCache] = useState<Record<string, RecipeDetail>>(() => {
+    const map: Record<string, RecipeDetail> = {};
     for (const r of initialRecipes) {
-      map[r.id] = r;
+      map[recipeCacheKey(r.id, project.id)] = r;
     }
     return map;
   });
-  const cacheRecipe = useCallback((rec: RecipeDetail) => {
-    setRecipeCache((prev) => ({ ...prev, [rec.id]: rec }));
-  }, []);
+  const cacheRecipe = useCallback(
+    (rec: RecipeDetail, scopedProjectId?: string | null) => {
+      setRecipeCache((prev) => ({
+        ...prev,
+        [recipeCacheKey(rec.id, scopedProjectId ?? project.id)]: rec,
+      }));
+    },
+    [project.id],
+  );
   const [recipeSheet, setRecipeSheet] = useState<{
     recipeId: number;
     focusStepIdx: number | null;
@@ -201,8 +208,17 @@ export function SharedProjectApp({
             </div>
             <RecipeView
               recipeId={recipeSheet.recipeId}
+              projectId={project.id}
+              inProject={project.recipeIds.includes(recipeSheet.recipeId)}
               focusStepIdx={recipeSheet.focusStepIdx}
-              cachedRecipe={recipeCache[recipeSheet.recipeId] ?? null}
+              cachedRecipe={
+                recipeCache[
+                  recipeCacheKey(
+                    recipeSheet.recipeId,
+                    project.recipeIds.includes(recipeSheet.recipeId) ? project.id : null,
+                  )
+                ] ?? null
+              }
               onCacheRecipe={cacheRecipe}
               shareToken={shareToken}
               readOnly

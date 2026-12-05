@@ -50,7 +50,7 @@ export default async function HomePage() {
   const [initialCook, initialRecipes] = activeProj
     ? await Promise.all([
         getCachedCookPayload(activeProj),
-        getRecipeDetailsByIds(activeProj.recipeIds),
+        getRecipeDetailsByIds(activeProj.recipeIds, { projectId: activeProj.id }),
       ])
     : [null, []];
   return (

@@ -54,7 +54,7 @@ export default async function SharedProjectPage({
   const initialTab = query.tab === 'cook' ? 'cook' : 'shopping';
   const [initialCook, initialRecipes] = await Promise.all([
     getCachedCookPayload(project),
-    getRecipeDetailsByIds(project.recipeIds, { stripPrivate: true }),
+    getRecipeDetailsByIds(project.recipeIds, { stripPrivate: true, projectId: project.id }),
   ]);
   const needsWarm =
     project.recipeIds.length > 0 &&

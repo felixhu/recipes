@@ -1044,12 +1044,38 @@ button, a, [role="button"] {
   font-weight: 800;
   line-height: 1.25;
   color: var(--ink);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.adjusted-pill {
+  display: inline-flex;
+  align-items: center;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: .05em;
+  text-transform: uppercase;
+  padding: 2px 6px;
+  border-radius: 6px;
+  border: 1.5px solid var(--ink);
+  background: var(--yellow);
+  color: var(--ink);
+  line-height: 1.2;
 }
 .cook-recipe-meta {
   font-family: var(--font-mono);
   font-size: 11px;
   color: var(--ink-faint);
   margin-top: 3px;
+}
+.cook-recipe-adjusted-note {
+  font-size: 12px;
+  color: var(--rust);
+  font-weight: 600;
+  margin-top: 3px;
+  line-height: 1.35;
 }
 .cook-recipe-chev {
   flex: none;
@@ -1425,6 +1451,167 @@ button, a, [role="button"] {
 .step-text {
   font-size: 14.5px;
   line-height: 1.62;
+}
+
+/* Recipe Instance Adjust Panel & Banner */
+.adjust-panel {
+  background: var(--paper-2);
+  border-bottom: 1.5px solid var(--ink);
+  padding: 14px 20px 16px;
+  animation: fadeUp .16s var(--ease-pop);
+}
+.adjust-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 5px;
+}
+.adjust-panel-hint {
+  font-size: 12.5px;
+  color: var(--ink-soft);
+  line-height: 1.45;
+  margin-bottom: 10px;
+}
+.adjust-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.adjust-input {
+  width: 100%;
+  border: 1.5px solid var(--ink);
+  border-radius: 10px;
+  background: var(--paper);
+  padding: 9px 11px;
+  font-size: 13.5px;
+  line-height: 1.45;
+  resize: vertical;
+  min-height: 58px;
+}
+.adjust-input:focus {
+  box-shadow: 2px 2px 0 0 var(--ink);
+}
+.adjust-input:disabled {
+  opacity: .65;
+}
+.adjust-form-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.adjust-chips {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.adjust-chip {
+  cursor: pointer;
+  border: 1.5px solid var(--rule-strong);
+  border-radius: 8px;
+  background: var(--paper);
+  padding: 4px 8px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-soft);
+  transition: border-color .1s, color .1s, background .1s;
+}
+.adjust-chip:hover {
+  border-color: var(--ink);
+  color: var(--ink);
+  background: #fffdf8;
+}
+.adjust-chip:disabled {
+  opacity: .45;
+  cursor: not-allowed;
+}
+.adjust-error {
+  margin-top: 8px;
+  font-size: 12.5px;
+  color: var(--rust);
+  font-weight: 600;
+}
+.adjust-history {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--rule);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.adjust-history-label {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: .06em;
+  color: var(--ink-faint);
+}
+.adjust-history-item {
+  background: var(--paper);
+  border: 1px solid var(--rule-strong);
+  border-radius: 9px;
+  padding: 7px 10px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.adjust-history-prompt {
+  font-weight: 700;
+  color: var(--ink);
+}
+.adjust-history-note {
+  color: var(--ink-soft);
+  font-size: 12px;
+}
+
+.adjust-banner {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 13px;
+  margin-bottom: 16px;
+  border: 1.5px solid var(--ink);
+  border-radius: 12px;
+  background: #fef4c7;
+  box-shadow: 2px 2px 0 0 var(--ink);
+}
+.adjust-banner.is-original {
+  background: var(--paper-2);
+  box-shadow: none;
+}
+.adjust-banner-main {
+  min-width: 0;
+  flex: 1;
+}
+.adjust-banner-kicker {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: .06em;
+  color: var(--rust);
+}
+.adjust-banner-summary {
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.35;
+  color: var(--ink);
+  margin-top: 2px;
+}
+.adjust-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+  padding-top: 2px;
 }
 
 /* Notes & Rating Panel */

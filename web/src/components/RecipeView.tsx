@@ -8,9 +8,11 @@ import type { KitchenTimer, RecipeDetail, StepTimerAnnotation } from '@/lib/type
 
 interface RecipeViewProps {
   recipeId: number;
+  projectId?: string | null;
+  inProject?: boolean;
   focusStepIdx?: number | null;
   cachedRecipe?: RecipeDetail | null;
-  onCacheRecipe?: (recipe: RecipeDetail) => void;
+  onCacheRecipe?: (recipe: RecipeDetail, projectId?: string | null) => void;
   shareToken?: string;
   readOnly?: boolean;
   timers: KitchenTimer[];
@@ -25,10 +27,16 @@ interface RecipeViewProps {
   onAddToActiveProject?: (recipeId: number) => void;
   activeProjectRecipeIds?: number[];
   onClose?: () => void;
-  onRecipeUpdated?: (recipe: RecipeDetail) => void;
+  onRecipeUpdated?: (recipe: RecipeDetail, projectId?: string | null) => void;
   onToast: (msg: string) => void;
   inline?: boolean;
 }
+
+const QUICK_ADJUST_PROMPTS = [
+  { label: '½×', prompt: 'Halve this recipe (0.5x)' },
+  { label: '1.5×', prompt: 'Scale this recipe to 1.5x' },
+  { label: '2×', prompt: 'Double this recipe (2x)' },
+];
 
 function renderStepWithTimers(
   text: string,
@@ -91,6 +99,8 @@ function renderStepWithTimers(
 
 export function RecipeView({
   recipeId,
+  projectId = null,
+  inProject,
   focusStepIdx = null,
   cachedRecipe = null,
   onCacheRecipe,
@@ -107,6 +117,11 @@ export function RecipeView({
   onToast,
   inline = false,
 }: RecipeViewProps) {
+  const isInProject =
+    typeof inProject === 'boolean' ? inProject : activeProjectRecipeIds.includes(recipeId);
+  const scopedProjectId = projectId && isInProject ? projectId : null;
+  const canAdjust = Boolean(scopedProjectId && !readOnly && !shareToken);
+
   const initialCached = cachedRecipe && cachedRecipe.id === recipeId ? cachedRecipe : null;
   const [recipe, setRecipe] = useState<RecipeDetail | null>(initialCached);
   const [loading, setLoading] = useState(!initialCached);
@@ -114,8 +129,15 @@ export function RecipeView({
   const [notesOpen, setNotesOpen] = useState(false);
   const [commentText, setCommentText] = useState('');
   const [savingNote, setSavingNote] = useState(false);
+  const [adjustOpen, setAdjustOpen] = useState(false);
+  const [adjustPrompt, setAdjustPrompt] = useState('');
+  const [adjusting, setAdjusting] = useState(false);
+  const [resettingAdjust, setResettingAdjust] = useState(false);
+  const [adjustError, setAdjustError] = useState<string | null>(null);
+  const [showingOriginal, setShowingOriginal] = useState(false);
   const [checkedIngs, setCheckedIngs] = useState<Record<number, boolean>>({});
   const bodyRef = useRef<HTMLDivElement>(null);
+  const adjustInputRef = useRef<HTMLTextAreaElement>(null);
   const cachedRecipeRef = useRef<RecipeDetail | null>(cachedRecipe);
   cachedRecipeRef.current = cachedRecipe;
   const onCacheRecipeRef = useRef(onCacheRecipe);
@@ -124,11 +146,19 @@ export function RecipeView({
   useEffect(() => {
     let cancelled = false;
     setNotesOpen(false);
+    setAdjustOpen(false);
+    setAdjustError(null);
+    setShowingOriginal(false);
     setCheckedIngs({});
     setExtractingTimers(false);
 
     async function maybeExtractTimers(rec: RecipeDetail) {
-      if (shareToken || rec.stepTimers !== null || !rec.instructions.some((s) => s.steps.length > 0)) {
+      if (
+        shareToken ||
+        rec.adjustment ||
+        rec.stepTimers !== null ||
+        !rec.instructions.some((s) => s.steps.length > 0)
+      ) {
         return;
       }
       setExtractingTimers(true);
@@ -138,8 +168,12 @@ export function RecipeView({
           const td = await tr.json();
           if (Array.isArray(td.stepTimers)) {
             const updated: RecipeDetail = { ...rec, stepTimers: td.stepTimers };
-            setRecipe((prev) => (prev && prev.id === rec.id ? { ...prev, stepTimers: td.stepTimers } : prev));
-            onCacheRecipeRef.current?.(updated);
+            setRecipe((prev) =>
+              prev && prev.id === rec.id && !prev.adjustment
+                ? { ...prev, stepTimers: td.stepTimers }
+                : prev,
+            );
+            onCacheRecipeRef.current?.(updated, scopedProjectId);
           }
         }
       } catch {
@@ -163,7 +197,9 @@ export function RecipeView({
 
     const recipeUrl = shareToken
       ? `/api/share/${encodeURIComponent(shareToken)}/recipes/${recipeId}`
-      : `/api/recipes/${recipeId}`;
+      : `/api/recipes/${recipeId}${
+          scopedProjectId ? `?projectId=${encodeURIComponent(scopedProjectId)}` : ''
+        }`;
 
     fetch(recipeUrl)
       .then((r) => (r.ok ? r.json() : null))
@@ -175,7 +211,7 @@ export function RecipeView({
         const rec: RecipeDetail = data.recipe;
         setRecipe(rec);
         setLoading(false);
-        onCacheRecipeRef.current?.(rec);
+        onCacheRecipeRef.current?.(rec, scopedProjectId);
         await maybeExtractTimers(rec);
       })
       .catch(() => {
@@ -185,15 +221,26 @@ export function RecipeView({
     return () => {
       cancelled = true;
     };
-  }, [recipeId, shareToken]);
+  }, [recipeId, shareToken, scopedProjectId]);
 
-  // If a background prefetch populates the cache while this recipe is still loading, hydrate immediately
+  // If a background prefetch or another view updates the cache for this recipe/project, hydrate immediately
   useEffect(() => {
-    if (cachedRecipe && cachedRecipe.id === recipeId && (!recipe || recipe.id !== recipeId)) {
-      setRecipe(cachedRecipe);
+    if (cachedRecipe && cachedRecipe.id === recipeId) {
+      setRecipe((prev) => {
+        if (!prev || prev.id !== recipeId) return cachedRecipe;
+        if (prev.adjustment?.updatedAt !== cachedRecipe.adjustment?.updatedAt) return cachedRecipe;
+        return prev;
+      });
       setLoading(false);
     }
-  }, [cachedRecipe, recipe, recipeId]);
+  }, [cachedRecipe, recipeId]);
+
+  // Focus prompt textarea when Adjust panel opens
+  useEffect(() => {
+    if (adjustOpen) {
+      requestAnimationFrame(() => adjustInputRef.current?.focus());
+    }
+  }, [adjustOpen]);
 
   const activeRecipe =
     recipe && recipe.id === recipeId
@@ -220,14 +267,17 @@ export function RecipeView({
       const res = await fetch(`/api/recipes/${activeRecipe.id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ rating: value }),
+        body: JSON.stringify({
+          rating: value,
+          ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
+        }),
       });
       if (res.ok) {
         const data = await res.json();
         if (data.recipe) {
           setRecipe(data.recipe);
-          onCacheRecipeRef.current?.(data.recipe);
-          onRecipeUpdated?.(data.recipe);
+          onCacheRecipeRef.current?.(data.recipe, scopedProjectId);
+          onRecipeUpdated?.(data.recipe, scopedProjectId);
         }
         onToast(value ? `Rated ${value}★` : 'Rating cleared');
       }
@@ -243,14 +293,17 @@ export function RecipeView({
       const res = await fetch(`/api/recipes/${activeRecipe.id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ markCooked: true }),
+        body: JSON.stringify({
+          markCooked: true,
+          ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
+        }),
       });
       if (res.ok) {
         const data = await res.json();
         if (data.recipe) {
           setRecipe(data.recipe);
-          onCacheRecipeRef.current?.(data.recipe);
-          onRecipeUpdated?.(data.recipe);
+          onCacheRecipeRef.current?.(data.recipe, scopedProjectId);
+          onRecipeUpdated?.(data.recipe, scopedProjectId);
         }
         onToast('Marked cooked');
       }
@@ -266,14 +319,18 @@ export function RecipeView({
       const res = await fetch(`/api/recipes/${activeRecipe.id}/feedback`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ comment: commentText.trim(), kind: 'note' }),
+        body: JSON.stringify({
+          comment: commentText.trim(),
+          kind: 'note',
+          ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
+        }),
       });
       if (res.ok) {
         const data = await res.json();
         if (data.recipe) {
           setRecipe(data.recipe);
-          onCacheRecipeRef.current?.(data.recipe);
-          onRecipeUpdated?.(data.recipe);
+          onCacheRecipeRef.current?.(data.recipe, scopedProjectId);
+          onRecipeUpdated?.(data.recipe, scopedProjectId);
         }
         setCommentText('');
         onToast('Note saved');
@@ -285,16 +342,84 @@ export function RecipeView({
 
   async function deleteComment(feedbackId: number) {
     if (!activeRecipe) return;
-    const res = await fetch(`/api/recipes/${activeRecipe.id}/feedback?feedbackId=${feedbackId}`, {
+    const qs = new URLSearchParams({ feedbackId: String(feedbackId) });
+    if (scopedProjectId) qs.set('projectId', scopedProjectId);
+    const res = await fetch(`/api/recipes/${activeRecipe.id}/feedback?${qs.toString()}`, {
       method: 'DELETE',
     });
     if (res.ok) {
       const data = await res.json();
       if (data.recipe) {
         setRecipe(data.recipe);
-        onCacheRecipeRef.current?.(data.recipe);
-        onRecipeUpdated?.(data.recipe);
+        onCacheRecipeRef.current?.(data.recipe, scopedProjectId);
+        onRecipeUpdated?.(data.recipe, scopedProjectId);
       }
+    }
+  }
+
+  async function applyAdjustment() {
+    if (!activeRecipe || !scopedProjectId || !adjustPrompt.trim() || adjusting) return;
+    setAdjusting(true);
+    setAdjustError(null);
+    try {
+      const res = await fetch(
+        `/api/projects/${encodeURIComponent(scopedProjectId)}/recipes/${activeRecipe.id}/adjust`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ prompt: adjustPrompt.trim() }),
+        },
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.recipe) {
+        setAdjustError(data?.error || 'Could not adjust recipe — try again');
+        return;
+      }
+      const updated: RecipeDetail = data.recipe;
+      setRecipe(updated);
+      setShowingOriginal(false);
+      setCheckedIngs({});
+      setAdjustPrompt('');
+      setAdjustOpen(false);
+      onCacheRecipeRef.current?.(updated, scopedProjectId);
+      onRecipeUpdated?.(updated, scopedProjectId);
+      onToast(
+        updated.adjustment?.summary
+          ? `Adjusted · ${updated.adjustment.summary}`
+          : 'Recipe adjusted for this project',
+      );
+    } catch {
+      setAdjustError('Network error while adjusting recipe');
+    } finally {
+      setAdjusting(false);
+    }
+  }
+
+  async function resetAdjustment() {
+    if (!activeRecipe || !scopedProjectId || resettingAdjust || adjusting) return;
+    setResettingAdjust(true);
+    setAdjustError(null);
+    try {
+      const res = await fetch(
+        `/api/projects/${encodeURIComponent(scopedProjectId)}/recipes/${activeRecipe.id}/adjust`,
+        { method: 'DELETE' },
+      );
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data?.recipe) {
+        const updated: RecipeDetail = data.recipe;
+        setRecipe(updated);
+        setShowingOriginal(false);
+        setCheckedIngs({});
+        onCacheRecipeRef.current?.(updated, scopedProjectId);
+        onRecipeUpdated?.(updated, scopedProjectId);
+        onToast('Reset to original recipe');
+      } else {
+        setAdjustError(data?.error || 'Could not reset recipe');
+      }
+    } catch {
+      setAdjustError('Network error while resetting recipe');
+    } finally {
+      setResettingAdjust(false);
     }
   }
 
@@ -330,14 +455,30 @@ export function RecipeView({
     );
   }
 
-  const displayRecipe = activeRecipe;
+  const hasAdjustment = Boolean(activeRecipe.adjustment);
+  const useOriginal = Boolean(showingOriginal && activeRecipe.originalSnapshot);
+  const viewYieldText = useOriginal
+    ? activeRecipe.originalSnapshot!.yieldText
+    : activeRecipe.yieldText;
+  const viewTotalMinutes = useOriginal
+    ? activeRecipe.originalSnapshot!.totalMinutes
+    : activeRecipe.totalMinutes;
+  const viewIngredients = useOriginal
+    ? activeRecipe.originalSnapshot!.ingredients
+    : activeRecipe.ingredients;
+  const viewInstructions = useOriginal
+    ? activeRecipe.originalSnapshot!.instructions
+    : activeRecipe.instructions;
+  const viewStepTimers = useOriginal
+    ? activeRecipe.originalSnapshot!.stepTimers || []
+    : activeRecipe.stepTimers || [];
 
   const metaParts = [
-    formatSourceLabel(displayRecipe.author, displayRecipe.sourceSite),
-    fmtMinutes(displayRecipe.totalMinutes),
-    displayRecipe.yieldText,
-    displayRecipe.rating ? `${displayRecipe.rating}★` : null,
-    displayRecipe.timesCooked > 0 ? `Cooked ${displayRecipe.timesCooked}×` : null,
+    formatSourceLabel(activeRecipe.author, activeRecipe.sourceSite),
+    fmtMinutes(viewTotalMinutes),
+    viewYieldText,
+    activeRecipe.rating ? `${activeRecipe.rating}★` : null,
+    activeRecipe.timesCooked > 0 ? `Cooked ${activeRecipe.timesCooked}×` : null,
   ].filter(Boolean);
 
   let flatStepCursor = 0;
@@ -346,21 +487,39 @@ export function RecipeView({
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
       <div className="sheet-head">
         <div style={{ minWidth: 0 }}>
-          <div className="h2">{displayRecipe.title}</div>
+          <div className="h2">{activeRecipe.title}</div>
           <div className="card-meta">{metaParts.join(' · ')}</div>
         </div>
         <div className="sheet-head-actions">
+          {canAdjust && (
+            <button
+              type="button"
+              className={`btn-small ${adjustOpen ? 'ink' : hasAdjustment ? 'yellow' : ''}`}
+              onClick={() => {
+                setAdjustOpen((v) => !v);
+                setNotesOpen(false);
+                setAdjustError(null);
+              }}
+              title="Adjust ratios, ingredients, or method for this project"
+            >
+              {IC.sparkles}
+              <span>Adjust</span>
+            </button>
+          )}
           {!readOnly && (
             <button
               type="button"
               className={`btn-small ${notesOpen ? 'ink' : ''}`}
-              onClick={() => setNotesOpen((v) => !v)}
+              onClick={() => {
+                setNotesOpen((v) => !v);
+                setAdjustOpen(false);
+              }}
               title="Notes & star rating"
             >
               {IC.note}
               <span>Notes</span>
-              {displayRecipe.feedback.length > 0 && (
-                <span className="badge-count">{displayRecipe.feedback.length}</span>
+              {activeRecipe.feedback.length > 0 && (
+                <span className="badge-count">{activeRecipe.feedback.length}</span>
               )}
             </button>
           )}
@@ -372,6 +531,89 @@ export function RecipeView({
         </div>
       </div>
 
+      {/* Expandable Project Instance Adjustment Panel */}
+      {canAdjust && adjustOpen && (
+        <div className="adjust-panel">
+          <div className="adjust-panel-head">
+            <span className="kicker">Adjust for this project</span>
+            {hasAdjustment && (
+              <button
+                type="button"
+                className="link-btn"
+                style={{ fontSize: 10.5 }}
+                disabled={resettingAdjust || adjusting}
+                onClick={resetAdjustment}
+              >
+                {resettingAdjust ? 'Resetting…' : 'Reset to original'}
+              </button>
+            )}
+          </div>
+          <p className="adjust-panel-hint">
+            Scale ratios, swap ingredients, or tweak the method. Only updates this project&apos;s copy — your saved library recipe stays unchanged.
+          </p>
+
+          <div className="adjust-form">
+            <textarea
+              ref={adjustInputRef}
+              className="adjust-input"
+              rows={2}
+              placeholder="e.g. Adapt this for 3 lb of chicken, swap shallots for yellow onion, or make it dairy-free…"
+              value={adjustPrompt}
+              disabled={adjusting}
+              onChange={(e) => setAdjustPrompt(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
+                  applyAdjustment();
+                }
+              }}
+            />
+            <div className="adjust-form-foot">
+              <div className="adjust-chips">
+                {QUICK_ADJUST_PROMPTS.map((q) => (
+                  <button
+                    key={q.label}
+                    type="button"
+                    className="adjust-chip"
+                    disabled={adjusting}
+                    onClick={() => {
+                      setAdjustPrompt(q.prompt);
+                      adjustInputRef.current?.focus();
+                    }}
+                  >
+                    {q.label}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                className="btn-small primary"
+                disabled={adjusting || !adjustPrompt.trim()}
+                onClick={applyAdjustment}
+              >
+                {adjusting ? 'Adjusting…' : 'Apply'}
+              </button>
+            </div>
+          </div>
+
+          {adjustError && <div className="adjust-error">{adjustError}</div>}
+
+          {activeRecipe.adjustment && activeRecipe.adjustment.history.length > 0 && (
+            <div className="adjust-history">
+              <div className="adjust-history-label">Applied in this project</div>
+              {activeRecipe.adjustment.history.map((item, idx) => (
+                <div key={`${item.createdAt}-${idx}`} className="adjust-history-item">
+                  <span className="adjust-history-prompt">&ldquo;{item.prompt}&rdquo;</span>
+                  {item.summary && (
+                    <span className="adjust-history-note">{item.summary}</span>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Expandable Notes & Rating Panel */}
       {!readOnly && notesOpen && (
         <div className="notes-panel">
@@ -381,22 +623,22 @@ export function RecipeView({
                 <button
                   key={n}
                   type="button"
-                  className={`star-btn ${(displayRecipe.rating || 0) >= n ? 'is-on' : ''}`}
+                  className={`star-btn ${(activeRecipe.rating || 0) >= n ? 'is-on' : ''}`}
                   onClick={() => setStarRating(n)}
                   aria-label={`Rate ${n} stars`}
                 >
-                  {IC.star((displayRecipe.rating || 0) >= n)}
+                  {IC.star((activeRecipe.rating || 0) >= n)}
                 </button>
               ))}
             </div>
             <button type="button" className="btn-small" onClick={markCooked}>
-              + Mark cooked{displayRecipe.timesCooked > 0 ? ` (${displayRecipe.timesCooked})` : ''}
+              + Mark cooked{activeRecipe.timesCooked > 0 ? ` (${activeRecipe.timesCooked})` : ''}
             </button>
           </div>
 
-          {displayRecipe.feedback.length > 0 ? (
+          {activeRecipe.feedback.length > 0 ? (
             <div className="note-list">
-              {displayRecipe.feedback.map((fb) => (
+              {activeRecipe.feedback.map((fb) => (
                 <div key={fb.id} className="note-item">
                   <div className="note-item-meta">
                     <span>{new Date(fb.createdAt).toLocaleDateString()}</span>
@@ -445,20 +687,54 @@ export function RecipeView({
       )}
 
       <div className="sheet-body" ref={bodyRef}>
-        {displayRecipe.chapter && (
+        {hasAdjustment && activeRecipe.adjustment && (
+          <div className={`adjust-banner ${useOriginal ? 'is-original' : ''}`}>
+            <div className="adjust-banner-main">
+              <div className="adjust-banner-kicker">
+                {useOriginal ? 'Viewing original recipe' : 'Adjusted for this project'}
+              </div>
+              <div className="adjust-banner-summary">{activeRecipe.adjustment.summary}</div>
+            </div>
+            <div className="adjust-banner-actions">
+              {activeRecipe.originalSnapshot && (
+                <button
+                  type="button"
+                  className="link-btn"
+                  style={{ fontSize: 10.5 }}
+                  onClick={() => setShowingOriginal((v) => !v)}
+                >
+                  {useOriginal ? 'Show adjusted' : 'Original'}
+                </button>
+              )}
+              {canAdjust && (
+                <button
+                  type="button"
+                  className="link-btn"
+                  style={{ fontSize: 10.5 }}
+                  disabled={resettingAdjust || adjusting}
+                  onClick={resetAdjustment}
+                >
+                  {resettingAdjust ? 'Resetting…' : 'Reset'}
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {activeRecipe.chapter && (
           <div className="card-meta" style={{ marginTop: 0, marginBottom: 14 }}>
-            {displayRecipe.chapter}
-            {displayRecipe.pages && displayRecipe.pages.length > 0 ? ` · p. ${displayRecipe.pages.join(', ')}` : ''}
+            {activeRecipe.chapter}
+            {activeRecipe.pages && activeRecipe.pages.length > 0 ? ` · p. ${activeRecipe.pages.join(', ')}` : ''}
           </div>
         )}
 
         <div className="kicker">Ingredients</div>
         <div className="ing-list">
-          {displayRecipe.ingredients.map((ing, i) => {
+          {viewIngredients.map((ing, i) => {
             const chk = !!checkedIngs[i];
             return (
               <div
-                key={ing.id}
+                key={`${useOriginal ? 'orig' : 'adj'}-${ing.id}-${i}`}
                 className={`ing-row ${chk ? 'checked' : ''}`}
                 onClick={() => setCheckedIngs((prev) => ({ ...prev, [i]: !prev[i] }))}
               >
@@ -495,7 +771,7 @@ export function RecipeView({
           )}
         </div>
 
-        {displayRecipe.instructions.map((sec, sIdx) => (
+        {viewInstructions.map((sec, sIdx) => (
           <div key={sIdx}>
             {sec.heading && <div className="step-heading">{sec.heading}</div>}
             {sec.steps.map((st, localIdx) => {
@@ -503,7 +779,7 @@ export function RecipeView({
               return (
                 <div
                   key={`${sIdx}-${localIdx}`}
-                  id={`rstep-${displayRecipe.id}-${globalIdx}`}
+                  id={`rstep-${activeRecipe.id}-${globalIdx}`}
                   className={`step-block ${focusStepIdx === globalIdx ? 'is-focus' : ''}`}
                 >
                   <div className="step-num">Step {globalIdx + 1}</div>
@@ -511,8 +787,8 @@ export function RecipeView({
                     {renderStepWithTimers(
                       st,
                       globalIdx,
-                      displayRecipe.id,
-                      displayRecipe.stepTimers || [],
+                      activeRecipe.id,
+                      viewStepTimers,
                       timers,
                       nowMs,
                       onStartTimer,
@@ -524,10 +800,10 @@ export function RecipeView({
           </div>
         ))}
 
-        {displayRecipe.sourceNotes.length > 0 && (
+        {activeRecipe.sourceNotes.length > 0 && (
           <div style={{ marginTop: 22 }}>
             <div className="kicker" style={{ marginBottom: 8 }}>Cook&apos;s notes</div>
-            {displayRecipe.sourceNotes.map((n, i) => (
+            {activeRecipe.sourceNotes.map((n, i) => (
               <p
                 key={i}
                 style={{
@@ -543,10 +819,10 @@ export function RecipeView({
           </div>
         )}
 
-        {displayRecipe.links.length > 0 && (
+        {activeRecipe.links.length > 0 && (
           <div className="subrec-box">
             <div className="kicker" style={{ marginBottom: 4 }}>Linked recipes</div>
-            {displayRecipe.links.map((lk) => {
+            {activeRecipe.links.map((lk) => {
               const inProj = activeProjectRecipeIds.includes(lk.recipeId);
               return (
                 <div key={`${lk.recipeId}-${lk.relation}`} className="subrec-row">
@@ -576,10 +852,10 @@ export function RecipeView({
           </div>
         )}
 
-        {displayRecipe.sourceUrl && (
+        {activeRecipe.sourceUrl && (
           <div style={{ marginTop: 20 }}>
             <a
-              href={displayRecipe.sourceUrl}
+              href={activeRecipe.sourceUrl}
               target="_blank"
               rel="noreferrer"
               className="link-btn"

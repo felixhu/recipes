@@ -164,8 +164,11 @@ async function generateAndCacheCookPayload(
 ): Promise<CookPayload> {
   const sql = getSql();
 
-  // Load full details for all recipes in the project in one batched query
-  const details = await getRecipeDetailsByIds(proj.recipeIds, { stripPrivate: true });
+  // Load full details for all recipes in the project in one batched query (with project adjustments applied)
+  const details = await getRecipeDetailsByIds(proj.recipeIds, {
+    stripPrivate: true,
+    projectId: proj.id,
+  });
 
   const recipeContexts = details.map((d) => {
     const flatSteps: { idx: number; text: string }[] = [];
@@ -474,4 +477,55 @@ export async function toggleCookStepDone(
     UPDATE cook_timesheets SET done_step_ids = ${arr}::text[] WHERE project_id = ${projectId}
   `;
   return arr;
+}
+
+/**
+ * Rebuilds the cached cook timesheet after a per-project recipe adjustment
+ * ONLY if the user hasn't started checking off steps yet (so in-progress cook checkmarks are never wiped).
+ */
+export async function refreshCookTimesheetIfUnstarted(projectId: string): Promise<void> {
+  try {
+    const sql = getSql();
+    const [tsRows, projRows, prRows] = await Promise.all([
+      sql`
+        SELECT done_step_ids
+        FROM cook_timesheets
+        WHERE project_id = ${projectId}
+        LIMIT 1
+      ` as Promise<Record<string, unknown>[]>,
+      sql`
+        SELECT id, title, start_hour, start_min
+        FROM projects
+        WHERE id = ${projectId}
+        LIMIT 1
+      ` as Promise<Record<string, unknown>[]>,
+      sql`
+        SELECT recipe_id
+        FROM project_recipes
+        WHERE project_id = ${projectId}
+        ORDER BY position ASC, added_at ASC
+      ` as Promise<Record<string, unknown>[]>,
+    ]);
+
+    const p = projRows[0];
+    if (!p || prRows.length === 0) return;
+
+    const doneIds = Array.isArray(tsRows[0]?.done_step_ids)
+      ? (tsRows[0].done_step_ids as unknown[])
+      : [];
+    if (doneIds.length > 0) return;
+
+    await buildCookPayload(
+      {
+        id: String(p.id),
+        title: String(p.title),
+        startHour: Number(p.start_hour ?? 17),
+        startMin: Number(p.start_min ?? 0),
+        recipeIds: prRows.map((r) => Number(r.recipe_id)),
+      },
+      true,
+    );
+  } catch (err) {
+    console.error(`refreshCookTimesheetIfUnstarted failed for project ${projectId}:`, err);
+  }
 }

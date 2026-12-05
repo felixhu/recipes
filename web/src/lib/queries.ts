@@ -1,6 +1,11 @@
 import { getSql } from '@/lib/db';
 import { shortTitle } from '@/lib/format';
 import { embedText } from '@/lib/openrouter';
+import {
+  applyAdjustmentToRecipeDetail,
+  ensureProjectRecipeAdjustmentColumns,
+  getProjectRecipeAdjustments,
+} from '@/lib/projectAdjustments';
 import { ensureShareTokenColumn } from '@/lib/share';
 import type {
   InstructionSection,
@@ -16,11 +21,25 @@ import type {
 
 function mapRecipeSummary(r: Record<string, unknown>): RecipeSummary {
   const title = String(r.title || '');
+  const adjustedMinutes =
+    r.adjusted_total_minutes != null && Number.isFinite(Number(r.adjusted_total_minutes))
+      ? Number(r.adjusted_total_minutes)
+      : null;
   const total =
-    r.total_minutes != null
+    adjustedMinutes != null
+      ? adjustedMinutes
+      : r.total_minutes != null
       ? Number(r.total_minutes)
       : r.estimated_minutes != null
       ? Number(r.estimated_minutes)
+      : null;
+  const adjustedYield =
+    typeof r.adjusted_yield_text === 'string' && r.adjusted_yield_text.trim()
+      ? r.adjusted_yield_text.trim()
+      : null;
+  const adjustedSummary =
+    typeof r.adjusted_summary === 'string' && r.adjusted_summary.trim()
+      ? r.adjusted_summary.trim()
       : null;
   return {
     id: Number(r.id),
@@ -30,12 +49,13 @@ function mapRecipeSummary(r: Record<string, unknown>): RecipeSummary {
     sourceSite: r.source_site ? String(r.source_site) : null,
     kind: String(r.kind || 'web'),
     totalMinutes: total,
-    yieldText: r.yield_text ? String(r.yield_text) : null,
+    yieldText: adjustedYield ?? (r.yield_text ? String(r.yield_text) : null),
     effort: r.effort ? String(r.effort) : null,
     rating: r.rating != null ? Number(r.rating) : null,
     timesCooked: Number(r.times_cooked || 0),
     role: String(r.role || 'dish'),
     feedbackCount: Number(r.feedback_count || 0),
+    adjustedSummary,
   };
 }
 
@@ -61,7 +81,7 @@ export async function getRecipeSummariesByIds(ids: number[]): Promise<RecipeSumm
 
 export async function getRecipeDetailsByIds(
   ids: number[],
-  opts?: { stripPrivate?: boolean },
+  opts?: { stripPrivate?: boolean; projectId?: string | null },
 ): Promise<RecipeDetail[]> {
   const uniqueIds = Array.from(
     new Set(ids.filter((n) => Number.isInteger(n) && n > 0)),
@@ -69,9 +89,10 @@ export async function getRecipeDetailsByIds(
   if (uniqueIds.length === 0) return [];
 
   const stripPrivate = Boolean(opts?.stripPrivate);
+  const projectId = opts?.projectId ? String(opts.projectId) : null;
   const sql = getSql();
 
-  const [recipeRows, ingRows, fbRows, linkRows] = await Promise.all([
+  const [recipeRows, ingRows, fbRows, linkRows, adjMap] = await Promise.all([
     sql`
       SELECT
         r.id, r.title, r.author, r.source_site, r.kind,
@@ -112,6 +133,9 @@ export async function getRecipeDetailsByIds(
         CASE rl.relation WHEN 'component' THEN 0 WHEN 'accompaniment' THEN 1 ELSE 2 END,
         c.title ASC
     ` as Promise<Record<string, unknown>[]>,
+    projectId
+      ? getProjectRecipeAdjustments(projectId, uniqueIds)
+      : Promise.resolve(new Map()),
   ]);
 
   const ingsByRecipe = new Map<number, RecipeIngredientRow[]>();
@@ -184,7 +208,7 @@ export async function getRecipeDetailsByIds(
       : null;
 
     const summary = mapRecipeSummary(row);
-    byId.set(rid, {
+    const baseDetail: RecipeDetail = {
       ...summary,
       ...(stripPrivate
         ? {
@@ -210,7 +234,8 @@ export async function getRecipeDetailsByIds(
       stepTimers,
       feedback: stripPrivate ? [] : fbByRecipe.get(rid) || [],
       links: linksByRecipe.get(rid) || [],
-    });
+    };
+    byId.set(rid, applyAdjustmentToRecipeDetail(baseDetail, adjMap.get(rid) ?? null));
   }
 
   return ids
@@ -218,13 +243,16 @@ export async function getRecipeDetailsByIds(
     .filter((x): x is RecipeDetail => Boolean(x));
 }
 
-export async function getRecipeDetail(id: number): Promise<RecipeDetail | null> {
-  const details = await getRecipeDetailsByIds([id]);
+export async function getRecipeDetail(
+  id: number,
+  opts?: { stripPrivate?: boolean; projectId?: string | null },
+): Promise<RecipeDetail | null> {
+  const details = await getRecipeDetailsByIds([id], opts);
   return details[0] ?? null;
 }
 
 export async function listProjects(): Promise<ProjectItem[]> {
-  await ensureShareTokenColumn();
+  await Promise.all([ensureShareTokenColumn(), ensureProjectRecipeAdjustmentColumns()]);
   const sql = getSql();
   let projRows = (await sql`
     SELECT id, title, is_active, start_hour, start_min, share_token, created_at, updated_at
@@ -248,6 +276,13 @@ export async function listProjects(): Promise<ProjectItem[]> {
   const prRows = (await sql`
     SELECT
       pr.project_id, pr.recipe_id, pr.position,
+      pr.adjustment->>'summary' AS adjusted_summary,
+      pr.adjustment->>'yieldText' AS adjusted_yield_text,
+      CASE
+        WHEN pr.adjustment->>'totalMinutes' ~ '^[0-9]+$'
+        THEN (pr.adjustment->>'totalMinutes')::int
+        ELSE NULL
+      END AS adjusted_total_minutes,
       r.id, r.title, r.author, r.source_site, r.kind,
       r.total_minutes, r.estimated_minutes, r.yield_text,
       r.effort, r.rating, r.times_cooked, r.role,

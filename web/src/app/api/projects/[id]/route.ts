@@ -21,7 +21,7 @@ export async function GET(
     }
     const recipeDetails =
       project.recipeIds.length > 0
-        ? await getRecipeDetailsByIds(project.recipeIds)
+        ? await getRecipeDetailsByIds(project.recipeIds, { projectId: project.id })
         : [];
     return NextResponse.json({ project, messages, recipeDetails });
   } catch (err) {
@@ -119,7 +119,7 @@ export async function PATCH(
     const project = projects.find((p) => p.id === id);
     const recipeDetails =
       shouldWarmCook && project && project.recipeIds.length > 0
-        ? await getRecipeDetailsByIds(project.recipeIds)
+        ? await getRecipeDetailsByIds(project.recipeIds, { projectId: project.id })
         : [];
     if (shouldWarmCook && project) {
       after(() => warmCookTimesheet(project));

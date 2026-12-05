@@ -28,7 +28,11 @@ export async function POST(
     `;
     await sql`SELECT refresh_recipe_search_vector(${numId})`;
 
-    const recipe = await getRecipeDetail(numId);
+    const projectId =
+      typeof body?.projectId === 'string' && body.projectId.trim()
+        ? body.projectId.trim()
+        : undefined;
+    const recipe = await getRecipeDetail(numId, { projectId });
     return NextResponse.json({ recipe }, { status: 201 });
   } catch (err) {
     console.error('POST /api/recipes/[id]/feedback error:', err);
@@ -54,7 +58,8 @@ export async function DELETE(
     `;
     await sql`SELECT refresh_recipe_search_vector(${numId})`;
 
-    const recipe = await getRecipeDetail(numId);
+    const projectId = req.nextUrl.searchParams.get('projectId') || undefined;
+    const recipe = await getRecipeDetail(numId, { projectId });
     return NextResponse.json({ recipe });
   } catch (err) {
     console.error('DELETE /api/recipes/[id]/feedback error:', err);

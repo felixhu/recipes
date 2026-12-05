@@ -3,7 +3,7 @@ import { getSql } from '@/lib/db';
 import { getRecipeDetail } from '@/lib/queries';
 
 export async function GET(
-  _req: NextRequest,
+  req: NextRequest,
   context: { params: Promise<{ id: string }> },
 ) {
   try {
@@ -12,7 +12,8 @@ export async function GET(
     if (!Number.isInteger(numId) || numId <= 0) {
       return NextResponse.json({ error: 'Invalid recipe id' }, { status: 400 });
     }
-    const recipe = await getRecipeDetail(numId);
+    const projectId = req.nextUrl.searchParams.get('projectId') || undefined;
+    const recipe = await getRecipeDetail(numId, { projectId });
     if (!recipe) {
       return NextResponse.json({ error: 'Recipe not found' }, { status: 404 });
     }
@@ -52,7 +53,11 @@ export async function PATCH(
       `;
     }
 
-    const recipe = await getRecipeDetail(numId);
+    const projectId =
+      typeof body.projectId === 'string' && body.projectId.trim()
+        ? body.projectId.trim()
+        : undefined;
+    const recipe = await getRecipeDetail(numId, { projectId });
     return NextResponse.json({ recipe });
   } catch (err) {
     console.error('PATCH /api/recipes/[id] error:', err);

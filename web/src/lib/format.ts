@@ -4,6 +4,10 @@ export function computeRecipeIdsHash(recipeIds: number[]): string {
     .join(',');
 }
 
+export function recipeCacheKey(recipeId: number, projectId?: string | null): string {
+  return projectId ? `${projectId}:${recipeId}` : `base:${recipeId}`;
+}
+
 export function shortTitle(title: string): string {
   const clean = title.trim();
   if (clean.length <= 26) return clean;

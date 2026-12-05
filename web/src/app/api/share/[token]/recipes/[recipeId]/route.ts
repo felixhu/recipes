@@ -23,7 +23,10 @@ export async function GET(
       return NextResponse.json({ error: 'Recipe not found' }, { status: 404 });
     }
 
-    const [recipe] = await getRecipeDetailsByIds([numId], { stripPrivate: true });
+    const [recipe] = await getRecipeDetailsByIds([numId], {
+      stripPrivate: true,
+      projectId: proj.id,
+    });
     if (!recipe) {
       return NextResponse.json({ error: 'Recipe not found' }, { status: 404 });
     }

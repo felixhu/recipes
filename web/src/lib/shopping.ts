@@ -1,5 +1,6 @@
 import { getSql } from '@/lib/db';
 import { fmtQtyNumber, shortTitle } from '@/lib/format';
+import { getProjectRecipeAdjustments } from '@/lib/projectAdjustments';
 import type { ProjectItem, ShoppingLineItem, ShoppingPayload } from '@/lib/types';
 
 // Unit normalization & compatible conversion to base units
@@ -113,7 +114,7 @@ function formatAggQty(entries: { qty: number | null; unit: string }[]): string {
 
 export async function buildShoppingPayload(proj: ProjectItem): Promise<ShoppingPayload> {
   const sql = getSql();
-  const [ingRows, checkRows, customRows] = await Promise.all([
+  const [ingRows, checkRows, customRows, adjMap] = await Promise.all([
     proj.recipeIds.length > 0
       ? sql`
           SELECT
@@ -142,6 +143,9 @@ export async function buildShoppingPayload(proj: ProjectItem): Promise<ShoppingP
       WHERE project_id = ${proj.id}
       ORDER BY created_at ASC
     `,
+    proj.recipeIds.length > 0
+      ? getProjectRecipeAdjustments(proj.id, proj.recipeIds)
+      : Promise.resolve(new Map()),
   ]);
 
   const checkedMap = new Map<string, boolean>();
@@ -160,22 +164,35 @@ export async function buildShoppingPayload(proj: ProjectItem): Promise<ShoppingP
   };
 
   const buckets = new Map<string, Bucket>();
-  for (const row of ingRows as Record<string, unknown>[]) {
-    const ingId = row.ingredient_id != null ? Number(row.ingredient_id) : null;
-    const canonical = row.canonical_name ? String(row.canonical_name).trim() : '';
-    const rawText = String(row.raw_text || '').trim();
-    const key = ingId ? `ing:${ingId}` : `raw:${rawText.toLowerCase()}`;
-    const recipeId = Number(row.recipe_id);
-    const rShort = shortTitle(String(row.recipe_title || ''));
+  const addRowToBuckets = (entry: {
+    recipeId: number;
+    recipeShort: string;
+    rawText: string;
+    quantity: number | null;
+    unit: string | null;
+    ingredientId: number | null;
+    canonicalName: string | null;
+    aisle: string;
+    isStaple: boolean;
+    preferredBrand: string | null;
+  }) => {
+    const canonical = entry.canonicalName ? entry.canonicalName.trim() : '';
+    const rawText = entry.rawText.trim();
+    if (!rawText) return;
+    const key = entry.ingredientId
+      ? `ing:${entry.ingredientId}`
+      : canonical
+      ? `name:${canonical.toLowerCase()}`
+      : `raw:${rawText.toLowerCase()}`;
 
     let bucket = buckets.get(key);
     if (!bucket) {
       bucket = {
         key,
         name: canonical || rawText,
-        aisle: String(row.aisle || 'Pantry'),
-        isStaple: Boolean(row.is_staple),
-        preferredBrand: row.preferred_brand ? String(row.preferred_brand) : null,
+        aisle: entry.aisle || 'Pantry',
+        isStaple: entry.isStaple,
+        preferredBrand: entry.preferredBrand,
         qtys: [],
         sources: [],
       };
@@ -183,10 +200,53 @@ export async function buildShoppingPayload(proj: ProjectItem): Promise<ShoppingP
     }
 
     bucket.qtys.push({
-      qty: row.quantity != null ? Number(row.quantity) : null,
-      unit: normUnit(row.unit ? String(row.unit) : null),
+      qty: entry.quantity != null ? Number(entry.quantity) : null,
+      unit: normUnit(entry.unit),
     });
-    bucket.sources.push({ recipeId, recipeShort: rShort, rawText });
+    bucket.sources.push({
+      recipeId: entry.recipeId,
+      recipeShort: entry.recipeShort,
+      rawText,
+    });
+  };
+
+  // Base ingredients for unadjusted recipes
+  for (const row of ingRows as Record<string, unknown>[]) {
+    const recipeId = Number(row.recipe_id);
+    if (adjMap.has(recipeId)) continue;
+    addRowToBuckets({
+      recipeId,
+      recipeShort: shortTitle(String(row.recipe_title || '')),
+      rawText: String(row.raw_text || ''),
+      quantity: row.quantity != null ? Number(row.quantity) : null,
+      unit: row.unit ? String(row.unit) : null,
+      ingredientId: row.ingredient_id != null ? Number(row.ingredient_id) : null,
+      canonicalName: row.canonical_name ? String(row.canonical_name) : null,
+      aisle: String(row.aisle || 'Pantry'),
+      isStaple: Boolean(row.is_staple),
+      preferredBrand: row.preferred_brand ? String(row.preferred_brand) : null,
+    });
+  }
+
+  // Adjusted ingredients for project-adjusted recipes
+  const recipeSummaryMap = new Map(proj.recipes.map((r) => [r.id, r]));
+  for (const [recipeId, adj] of adjMap.entries()) {
+    const summary = recipeSummaryMap.get(recipeId);
+    const rShort = summary?.shortTitle || `Recipe ${recipeId}`;
+    for (const ing of adj.ingredients) {
+      addRowToBuckets({
+        recipeId,
+        recipeShort: rShort,
+        rawText: ing.rawText,
+        quantity: ing.quantity,
+        unit: ing.unit,
+        ingredientId: ing.ingredientId,
+        canonicalName: ing.canonicalName,
+        aisle: ing.aisle || 'Pantry',
+        isStaple: ing.isStaple,
+        preferredBrand: ing.preferredBrand,
+      });
+    }
   }
 
   const items: ShoppingLineItem[] = Array.from(buckets.values()).map((b) => {

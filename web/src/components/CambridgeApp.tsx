@@ -9,6 +9,7 @@ import { RecipeView } from '@/components/RecipeView';
 import { ShoppingView } from '@/components/ShoppingView';
 import { TimerDock, TimerSheet } from '@/components/TimerDockAndSheet';
 import { useTimers } from '@/components/useTimers';
+import { recipeCacheKey } from '@/lib/format';
 import type { CookPayload, KitchenTimer, ProjectItem, RecipeDetail } from '@/lib/types';
 
 interface CambridgeAppProps {
@@ -30,16 +31,18 @@ export function CambridgeApp({
   const [cookCache, setCookCache] = useState<Record<string, CookPayload>>(() =>
     initialCook ? { [initialCook.projectId]: initialCook } : {},
   );
-  const [recipeCache, setRecipeCache] = useState<Record<number, RecipeDetail>>(() => {
-    const map: Record<number, RecipeDetail> = {};
+  const initialActiveProjectId =
+    (initialProjects.find((p) => p.isActive) || initialProjects[0])?.id || null;
+  const [recipeCache, setRecipeCache] = useState<Record<string, RecipeDetail>>(() => {
+    const map: Record<string, RecipeDetail> = {};
     for (const r of initialRecipes) {
-      map[r.id] = r;
+      map[recipeCacheKey(r.id, initialActiveProjectId)] = r;
     }
     return map;
   });
-  const recipeCacheRef = useRef<Record<number, RecipeDetail>>(recipeCache);
+  const recipeCacheRef = useRef<Record<string, RecipeDetail>>(recipeCache);
   recipeCacheRef.current = recipeCache;
-  const inFlightRecipesRef = useRef<Set<number>>(new Set());
+  const inFlightRecipesRef = useRef<Set<string>>(new Set());
   const mountedRef = useRef(true);
   useEffect(() => {
     mountedRef.current = true;
@@ -51,6 +54,7 @@ export function CambridgeApp({
   const [recipeSheet, setRecipeSheet] = useState<{
     recipeId: number;
     focusStepIdx: number | null;
+    projectId?: string | null;
   } | null>(null);
   const [timerSheetOpen, setTimerSheetOpen] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
@@ -67,19 +71,19 @@ export function CambridgeApp({
     showToast,
   );
 
-  const cacheRecipes = useCallback((list: RecipeDetail[]) => {
+  const cacheRecipes = useCallback((list: RecipeDetail[], projectId?: string | null) => {
     if (!list || list.length === 0) return;
     setRecipeCache((prev) => {
       const next = { ...prev };
       for (const r of list) {
-        next[r.id] = r;
+        next[recipeCacheKey(r.id, projectId)] = r;
       }
       return next;
     });
   }, []);
 
-  const cacheRecipe = useCallback((rec: RecipeDetail) => {
-    setRecipeCache((prev) => ({ ...prev, [rec.id]: rec }));
+  const cacheRecipe = useCallback((rec: RecipeDetail, projectId?: string | null) => {
+    setRecipeCache((prev) => ({ ...prev, [recipeCacheKey(rec.id, projectId)]: rec }));
   }, []);
 
   const activeProj = projects.find((p) => p.isActive) || projects[0];
@@ -87,33 +91,44 @@ export function CambridgeApp({
   const openProj = openProjectId ? projects.find((p) => p.id === openProjectId) || null : null;
 
   // Quietly prefetch any recipes in the active or open project that aren't cached yet
-  const targetRecipeIdsKey = Array.from(
-    new Set([...(activeProj?.recipeIds || []), ...(openProj?.recipeIds || [])]),
-  )
-    .sort((a, b) => a - b)
-    .join(',');
+  const activePrefetchKey = activeProj
+    ? `${activeProj.id}:${[...activeProj.recipeIds].sort((a, b) => a - b).join(',')}`
+    : '';
+  const openPrefetchKey =
+    openProj && openProj.id !== activeProj?.id
+      ? `${openProj.id}:${[...openProj.recipeIds].sort((a, b) => a - b).join(',')}`
+      : '';
 
   useEffect(() => {
-    if (!targetRecipeIdsKey) return;
-    const ids = targetRecipeIdsKey.split(',').map(Number).filter(Boolean);
-    const missing = ids.filter(
-      (id) => !recipeCacheRef.current[id] && !inFlightRecipesRef.current.has(id),
-    );
-    if (missing.length === 0) return;
-
-    missing.forEach((id) => inFlightRecipesRef.current.add(id));
-    fetch(`/api/recipes?ids=${missing.join(',')}`)
-      .then((res) => (res.ok ? (res.json() as Promise<{ recipes?: RecipeDetail[] }>) : null))
-      .then((data) => {
-        if (mountedRef.current && Array.isArray(data?.recipes) && data.recipes.length > 0) {
-          cacheRecipes(data.recipes);
-        }
-      })
-      .catch(() => {})
-      .finally(() => {
-        missing.forEach((id) => inFlightRecipesRef.current.delete(id));
+    const targets = [activePrefetchKey, openPrefetchKey].filter(Boolean);
+    for (const entry of targets) {
+      const colonIdx = entry.indexOf(':');
+      const pid = entry.slice(0, colonIdx);
+      const ids = entry
+        .slice(colonIdx + 1)
+        .split(',')
+        .map(Number)
+        .filter(Boolean);
+      const missing = ids.filter((id) => {
+        const k = recipeCacheKey(id, pid);
+        return !recipeCacheRef.current[k] && !inFlightRecipesRef.current.has(k);
       });
-  }, [targetRecipeIdsKey, cacheRecipes]);
+      if (missing.length === 0) continue;
+
+      missing.forEach((id) => inFlightRecipesRef.current.add(recipeCacheKey(id, pid)));
+      fetch(`/api/recipes?ids=${missing.join(',')}&projectId=${encodeURIComponent(pid)}`)
+        .then((res) => (res.ok ? (res.json() as Promise<{ recipes?: RecipeDetail[] }>) : null))
+        .then((data) => {
+          if (mountedRef.current && Array.isArray(data?.recipes) && data.recipes.length > 0) {
+            cacheRecipes(data.recipes, pid);
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          missing.forEach((id) => inFlightRecipesRef.current.delete(recipeCacheKey(id, pid)));
+        });
+    }
+  }, [activePrefetchKey, openPrefetchKey, cacheRecipes]);
 
   async function handleCreateProject() {
     const res = await fetch('/api/projects', {
@@ -125,7 +140,7 @@ export function CambridgeApp({
       const data = await res.json();
       if (Array.isArray(data.projects)) setProjects(data.projects);
       if (Array.isArray(data.recipeDetails) && data.recipeDetails.length > 0) {
-        cacheRecipes(data.recipeDetails);
+        cacheRecipes(data.recipeDetails, data.project?.id ?? null);
       }
       if (data.project?.id) setOpenProjectId(data.project.id);
     }
@@ -144,7 +159,7 @@ export function CambridgeApp({
       const data = await res.json();
       if (Array.isArray(data.projects)) setProjects(data.projects);
       if (Array.isArray(data.recipeDetails) && data.recipeDetails.length > 0) {
-        cacheRecipes(data.recipeDetails);
+        cacheRecipes(data.recipeDetails, data.project?.id ?? null);
       }
     }
   }
@@ -182,28 +197,78 @@ export function CambridgeApp({
       const data = await res.json();
       if (Array.isArray(data.projects)) setProjects(data.projects);
       if (Array.isArray(data.recipeDetails) && data.recipeDetails.length > 0) {
-        cacheRecipes(data.recipeDetails);
+        cacheRecipes(data.recipeDetails, data.project?.id ?? null);
       }
     }
   }
 
-  function handleRecipeUpdated(updated: RecipeDetail) {
-    cacheRecipe(updated);
+  function handleRecipeUpdated(updated: RecipeDetail, scopedProjectId?: string | null) {
+    const primaryKey = recipeCacheKey(updated.id, scopedProjectId);
+    setRecipeCache((prev) => {
+      const next = { ...prev, [primaryKey]: updated };
+      for (const [k, existing] of Object.entries(prev)) {
+        if (existing.id === updated.id && k !== primaryKey) {
+          next[k] = {
+            ...existing,
+            rating: updated.rating,
+            timesCooked: updated.timesCooked,
+            lastCookedAt: updated.lastCookedAt,
+            feedback: updated.feedback,
+            feedbackCount: updated.feedback.length,
+          };
+        }
+      }
+      return next;
+    });
+
     setProjects((prev) =>
       prev.map((p) => ({
         ...p,
-        recipes: p.recipes.map((r) =>
-          r.id === updated.id
-            ? {
-                ...r,
-                rating: updated.rating,
-                timesCooked: updated.timesCooked,
-                feedbackCount: updated.feedback.length,
-              }
-            : r,
-        ),
+        recipes: p.recipes.map((r) => {
+          if (r.id !== updated.id) return r;
+          const isScoped = Boolean(scopedProjectId && p.id === scopedProjectId);
+          return {
+            ...r,
+            rating: updated.rating,
+            timesCooked: updated.timesCooked,
+            feedbackCount: updated.feedback.length,
+            ...(isScoped
+              ? {
+                  adjustedSummary: updated.adjustedSummary ?? null,
+                  totalMinutes: updated.totalMinutes,
+                  yieldText: updated.yieldText,
+                }
+              : {}),
+          };
+        }),
       })),
     );
+
+    if (scopedProjectId) {
+      setCookCache((prev) => {
+        const existing = prev[scopedProjectId];
+        if (!existing || !existing.recipes) return prev;
+        return {
+          ...prev,
+          [scopedProjectId]: {
+            ...existing,
+            recipes: existing.recipes.map((r) =>
+              r.id === updated.id
+                ? {
+                    ...r,
+                    adjustedSummary: updated.adjustedSummary ?? null,
+                    totalMinutes: updated.totalMinutes,
+                    yieldText: updated.yieldText,
+                    rating: updated.rating,
+                    timesCooked: updated.timesCooked,
+                    feedbackCount: updated.feedback.length,
+                  }
+                : r,
+            ),
+          },
+        };
+      });
+    }
   }
 
   async function handleLogout() {
@@ -293,7 +358,9 @@ export function CambridgeApp({
             onToggleRecipe={handleToggleRecipe}
             onProjectsRefresh={setProjects}
             onCacheRecipes={cacheRecipes}
-            onOpenRecipe={(rid) => setRecipeSheet({ recipeId: rid, focusStepIdx: null })}
+            onOpenRecipe={(rid, pid) =>
+              setRecipeSheet({ recipeId: rid, focusStepIdx: null, projectId: pid ?? null })
+            }
             onToast={showToast}
           />
         )}
@@ -301,7 +368,13 @@ export function CambridgeApp({
         {tab === 'shopping' && activeProjectId && (
           <ShoppingView
             activeProjectId={activeProjectId}
-            onOpenRecipe={(rid) => setRecipeSheet({ recipeId: rid, focusStepIdx: null })}
+            onOpenRecipe={(rid) =>
+              setRecipeSheet({
+                recipeId: rid,
+                focusStepIdx: null,
+                projectId: activeProjectId,
+              })
+            }
             onToast={showToast}
           />
         )}
@@ -321,7 +394,11 @@ export function CambridgeApp({
             nowMs={nowMs}
             onStartTimer={startTimer}
             onOpenRecipeMobile={(rid, stepIdx) =>
-              setRecipeSheet({ recipeId: rid, focusStepIdx: stepIdx ?? null })
+              setRecipeSheet({
+                recipeId: rid,
+                focusStepIdx: stepIdx ?? null,
+                projectId: activeProjectId,
+              })
             }
             onAddRecipeToActive={(rid) => handleToggleRecipe(activeProjectId, rid)}
             onRecipeUpdated={handleRecipeUpdated}
@@ -371,37 +448,54 @@ export function CambridgeApp({
       </main>
 
       {/* Universal Recipe Sheet (bottom sheet on mobile, right drawer on desktop) */}
-      {recipeSheet && (
-        <div className="sheet-root">
-          <div className="sheet-dim" onClick={() => setRecipeSheet(null)} />
-          <div className="sheet as-drawer">
-            <div className="sheet-grip" onClick={() => setRecipeSheet(null)}>
-              <div />
+      {recipeSheet && (() => {
+        const sheetProj = recipeSheet.projectId
+          ? projects.find((p) => p.id === recipeSheet.projectId) || null
+          : null;
+        const sheetInProj = Boolean(
+          sheetProj && sheetProj.recipeIds.includes(recipeSheet.recipeId),
+        );
+        const effectiveSheetProjId = sheetInProj && sheetProj ? sheetProj.id : null;
+        return (
+          <div className="sheet-root">
+            <div className="sheet-dim" onClick={() => setRecipeSheet(null)} />
+            <div className="sheet as-drawer">
+              <div className="sheet-grip" onClick={() => setRecipeSheet(null)}>
+                <div />
+              </div>
+              <RecipeView
+                recipeId={recipeSheet.recipeId}
+                projectId={effectiveSheetProjId}
+                inProject={sheetInProj}
+                focusStepIdx={recipeSheet.focusStepIdx}
+                cachedRecipe={
+                  recipeCache[recipeCacheKey(recipeSheet.recipeId, effectiveSheetProjId)] ?? null
+                }
+                onCacheRecipe={cacheRecipe}
+                timers={timers}
+                nowMs={nowMs}
+                onStartTimer={startTimer}
+                onOpenRecipe={(rid, idx) =>
+                  setRecipeSheet({
+                    recipeId: rid,
+                    focusStepIdx: idx ?? null,
+                    projectId: recipeSheet.projectId ?? null,
+                  })
+                }
+                onAddToActiveProject={
+                  activeProjectId
+                    ? (rid) => handleToggleRecipe(activeProjectId, rid)
+                    : undefined
+                }
+                activeProjectRecipeIds={activeProj?.recipeIds || []}
+                onClose={() => setRecipeSheet(null)}
+                onRecipeUpdated={handleRecipeUpdated}
+                onToast={showToast}
+              />
             </div>
-            <RecipeView
-              recipeId={recipeSheet.recipeId}
-              focusStepIdx={recipeSheet.focusStepIdx}
-              cachedRecipe={recipeCache[recipeSheet.recipeId] ?? null}
-              onCacheRecipe={cacheRecipe}
-              timers={timers}
-              nowMs={nowMs}
-              onStartTimer={startTimer}
-              onOpenRecipe={(rid, idx) =>
-                setRecipeSheet({ recipeId: rid, focusStepIdx: idx ?? null })
-              }
-              onAddToActiveProject={
-                activeProjectId
-                  ? (rid) => handleToggleRecipe(activeProjectId, rid)
-                  : undefined
-              }
-              activeProjectRecipeIds={activeProj?.recipeIds || []}
-              onClose={() => setRecipeSheet(null)}
-              onRecipeUpdated={handleRecipeUpdated}
-              onToast={showToast}
-            />
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Timers Manager Sheet */}
       {timerSheetOpen && (
@@ -415,7 +509,11 @@ export function CambridgeApp({
           onStartPreset={(label, sec) => startTimer({ label, sec })}
           onJumpToRecipe={(rid, stepIdx) => {
             setTimerSheetOpen(false);
-            setRecipeSheet({ recipeId: rid, focusStepIdx: stepIdx });
+            setRecipeSheet({
+              recipeId: rid,
+              focusStepIdx: stepIdx,
+              projectId: activeProjectId || null,
+            });
           }}
         />
       )}
