@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import { IC } from '@/components/Icons';
+import { AGENT_LABELS, buildAgentLaunchUrl } from '@/lib/instacartPrompt';
 import type { ShoppingLineItem, ShoppingSettings, VettedStore } from '@/lib/types';
 
 interface InstacartCartSheetProps {
@@ -33,14 +34,6 @@ const PRICE_SYMBOL: Record<VettedStore['priceTier'], string> = {
   mid: '$$',
   premium: '$$$',
 };
-
-const AGENT_LABELS: Record<ShoppingSettings['agentHost'], string> = {
-  chatgpt: 'ChatGPT',
-  claude: 'Claude',
-  gemini: 'Gemini',
-};
-
-const MAX_QUERY_LEN = 3800;
 
 function inferItemBrands(item: ShoppingLineItem, settings: ShoppingSettings): string[] {
   const brands: string[] = [];
@@ -184,26 +177,6 @@ function buildPlainList(items: EditableOrderItem[]): string {
     .join('\n');
 }
 
-function buildAgentLaunchUrl(
-  host: ShoppingSettings['agentHost'],
-  prompt: string,
-): { url: string; prefilled: boolean } {
-  if (host === 'gemini') {
-    return { url: 'https://gemini.google.com/app', prefilled: false };
-  }
-  const encoded = encodeURIComponent(prompt);
-  if (encoded.length > MAX_QUERY_LEN) {
-    return {
-      url: host === 'claude' ? 'https://claude.ai/new' : 'https://chatgpt.com/',
-      prefilled: false,
-    };
-  }
-  if (host === 'claude') {
-    return { url: `https://claude.ai/new?q=${encoded}`, prefilled: true };
-  }
-  return { url: `https://chatgpt.com/?q=${encoded}`, prefilled: true };
-}
-
 export function InstacartCartSheet({
   projectTitle,
   selectedItems,
@@ -304,15 +277,11 @@ export function InstacartCartSheet({
     }
   }
 
-  async function handleLaunch() {
+  function handleLaunch() {
     if (items.length === 0) return;
-    try {
-      await navigator.clipboard.writeText(prompt);
-    } catch {
-      // clipboard optional when URL prefills
-    }
     const { url, prefilled } = buildAgentLaunchUrl(settings.agentHost, prompt);
     window.open(url, '_blank', 'noopener,noreferrer');
+    navigator.clipboard?.writeText(prompt).catch(() => {});
     onToast(
       prefilled
         ? `Opened ${hostLabel} (pre-filled & copied)`

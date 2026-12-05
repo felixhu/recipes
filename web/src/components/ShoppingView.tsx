@@ -5,8 +5,7 @@ import { IC } from '@/components/Icons';
 import { ShoppingSettingsSheet } from '@/components/ShoppingSettingsSheet';
 import {
   AGENT_LABELS,
-  buildAgentLaunchUrl,
-  buildInstacartPrompt,
+  buildInstacartLaunch,
 } from '@/lib/instacartPrompt';
 import type { ShoppingLineItem, ShoppingPayload, ShoppingSettings } from '@/lib/types';
 
@@ -48,6 +47,14 @@ export function ShoppingView({
     env: 'production' | 'development';
   }>({ configured: false, env: 'development' });
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [handoff, setHandoff] = useState<{
+    hostLabel: string;
+    url: string;
+    prompt: string;
+    itemCount: number;
+    copied: boolean;
+    reason: 'unsupported_host' | 'too_long' | 'popup_blocked';
+  } | null>(null);
 
   const apiBase = shareToken
     ? `/api/share/${encodeURIComponent(shareToken)}/shopping`
@@ -118,7 +125,7 @@ export function ShoppingView({
     }).catch(() => load());
   }
 
-  async function handleLaunchInstacart() {
+  function handleLaunchInstacart() {
     if (!data || !settings) return;
     const needed = data.items.filter((it) => !it.checked);
     if (needed.length === 0) {
@@ -126,20 +133,53 @@ export function ShoppingView({
       return;
     }
 
-    const prompt = buildInstacartPrompt(data.projectTitle, needed, settings);
-    try {
-      await navigator.clipboard.writeText(prompt);
-    } catch {
-      // clipboard optional when URL prefills
-    }
-    const { url, prefilled } = buildAgentLaunchUrl(settings.agentHost, prompt);
-    window.open(url, '_blank', 'noopener,noreferrer');
     const hostLabel = AGENT_LABELS[settings.agentHost];
-    onToast(
-      prefilled
-        ? `Opened ${hostLabel} · ${needed.length} items`
-        : `Prompt copied (${needed.length} items) — paste into ${hostLabel}`,
-    );
+    const launch = buildInstacartLaunch(data.projectTitle, needed, settings);
+
+    if (launch.prefilled) {
+      const opened = window.open(launch.url, '_blank', 'noopener,noreferrer');
+      navigator.clipboard?.writeText(launch.prompt).catch(() => {});
+      if (opened) {
+        onToast(`Opened ${hostLabel} · ${needed.length} items`);
+      } else {
+        setHandoff({
+          hostLabel,
+          url: launch.url,
+          prompt: launch.prompt,
+          itemCount: needed.length,
+          copied: false,
+          reason: 'popup_blocked',
+        });
+      }
+      return;
+    }
+
+    setHandoff({
+      hostLabel,
+      url: launch.url,
+      prompt: launch.prompt,
+      itemCount: needed.length,
+      copied: false,
+      reason: launch.reason || 'too_long',
+    });
+    navigator.clipboard
+      ?.writeText(launch.prompt)
+      .then(() => {
+        setHandoff((prev) => (prev ? { ...prev, copied: true } : prev));
+        onToast(`Prompt copied (${needed.length} items)`);
+      })
+      .catch(() => {});
+  }
+
+  async function copyHandoffPrompt() {
+    if (!handoff) return;
+    try {
+      await navigator.clipboard.writeText(handoff.prompt);
+      setHandoff((prev) => (prev ? { ...prev, copied: true } : prev));
+      onToast(`Copied prompt (${handoff.itemCount} items)`);
+    } catch {
+      onToast('Could not copy — select the text below');
+    }
   }
 
   async function addCustomItem() {
@@ -393,6 +433,77 @@ export function ShoppingView({
           </button>
         )}
       </div>
+
+      {handoff && (
+        <div className="sheet-root">
+          <div className="sheet-dim" onClick={() => setHandoff(null)} />
+          <div className="sheet as-drawer">
+            <div className="sheet-grip" onClick={() => setHandoff(null)}>
+              <div />
+            </div>
+            <div className="sheet-head">
+              <div>
+                <div className="kicker">Instacart via {handoff.hostLabel}</div>
+                <div className="h2">
+                  {handoff.itemCount} {handoff.itemCount === 1 ? 'item' : 'items'} ready
+                </div>
+              </div>
+              <button
+                type="button"
+                className="sheet-close"
+                onClick={() => setHandoff(null)}
+                aria-label="Close"
+              >
+                {IC.close}
+              </button>
+            </div>
+            <div className="sheet-body">
+              <div className="handoff-box" style={{ marginTop: 0 }}>
+                <div className="handoff-note">
+                  {handoff.reason === 'popup_blocked'
+                    ? `Your browser blocked the pop-up. Tap below to open ${handoff.hostLabel} with your list pre-filled.`
+                    : handoff.reason === 'unsupported_host'
+                    ? `${handoff.hostLabel} doesn't support pre-filled URLs. ${
+                        handoff.copied
+                          ? 'Your prompt is copied — open below and paste it in.'
+                          : 'Copy the prompt below, then open and paste it in.'
+                      }`
+                    : `This ${handoff.itemCount}-item list is too long for a URL. ${
+                        handoff.copied
+                          ? `Your prompt is copied — open ${handoff.hostLabel} and paste it in.`
+                          : `Copy the prompt below, then open ${handoff.hostLabel} and paste it in.`
+                      }`}
+                </div>
+                <div className="handoff-links">
+                  <a
+                    href={handoff.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn-small primary"
+                    onClick={() => {
+                      if (handoff.reason !== 'popup_blocked' && !handoff.copied) {
+                        navigator.clipboard?.writeText(handoff.prompt).catch(() => {});
+                      }
+                    }}
+                  >
+                    Open {handoff.hostLabel} {IC.external}
+                  </a>
+                  <button
+                    type="button"
+                    className="btn-small"
+                    onClick={copyHandoffPrompt}
+                  >
+                    {IC.copy} {handoff.copied ? 'Copied' : 'Copy prompt'}
+                  </button>
+                </div>
+                <pre className="handoff-pre" style={{ maxHeight: 280 }}>
+                  {handoff.prompt}
+                </pre>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {settingsOpen && settings && (
         <ShoppingSettingsSheet

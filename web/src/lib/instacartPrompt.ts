@@ -1,8 +1,5 @@
 import type { ShoppingLineItem, ShoppingSettings, VettedStore } from '@/lib/types';
 
-const NON_ORGANIC_RE =
-  /\b(salt|kosher salt|sea salt|flaky salt|water|ice|baking soda|baking powder|yeast|cream of tartar|msg)\b/i;
-
 const PRICE_SYMBOL: Record<VettedStore['priceTier'], string> = {
   value: '$',
   mid: '$$',
@@ -15,7 +12,21 @@ export const AGENT_LABELS: Record<ShoppingSettings['agentHost'], string> = {
   gemini: 'Gemini',
 };
 
-const MAX_QUERY_LEN = 3800;
+const MAX_QUERY_LEN = 5500;
+
+function compactSpecialty(specialty: string, maxLen = 52): string {
+  const clean = specialty.trim();
+  if (!clean) return '';
+  if (clean.length <= maxLen) return clean;
+  let cut = clean.slice(0, maxLen).replace(/[\s,;:-]+[^\s,;:-]*$/, '').trim();
+  if (!cut) cut = clean.slice(0, maxLen).trim();
+  // Avoid leaving an unclosed parenthesis when truncating
+  const openIdx = cut.lastIndexOf('(');
+  if (openIdx !== -1 && cut.indexOf(')', openIdx) === -1) {
+    cut = cut.slice(0, openIdx).replace(/[\s,;:-]+$/, '').trim();
+  }
+  return cut;
+}
 
 function inferItemBrands(item: ShoppingLineItem, settings: ShoppingSettings): string[] {
   const brands: string[] = [];
@@ -103,81 +114,125 @@ export function buildInstacartPrompt(
   projectTitle: string,
   items: ShoppingLineItem[],
   settings: ShoppingSettings,
+  options?: { ultraCompact?: boolean },
 ): string {
+  const ultraCompact = Boolean(options?.ultraCompact);
   const eligibleStores = settings.allowNonInstacartBucket
     ? settings.stores
     : settings.stores.filter((s) => s.onInstacart);
 
-  const prefix = settings.agentHost === 'chatgpt' ? '@Instacart' : 'Use Instacart to';
+  const opener =
+    settings.agentHost === 'chatgpt'
+      ? '@Instacart Load'
+      : 'Use Instacart to load';
 
   const itemLines = items.map((item) => {
     const cleanName = cleanForGrocerySearch(item.name) || item.name;
     const contextHint = buildItemContextHint(item);
-    const tags: string[] = [];
-    const organic = settings.preferOrganic && !NON_ORGANIC_RE.test(cleanName);
-    if (organic) tags.push('organic');
     const brands = inferItemBrands(item, settings);
-    if (brands.length > 0) tags.push(`brand: ${brands.join(' or ')}`);
     const qty = item.displayQty ? `${item.displayQty} ` : '';
-    const suffix = tags.length > 0 ? ` [${tags.join('; ')}]` : '';
-    return `- ${qty}${cleanName}${contextHint}${suffix}`;
+    const brandTag = brands.length > 0 ? ` [${brands.join(' / ')}]` : '';
+    return `- ${qty}${cleanName}${contextHint}${brandTag}`;
   });
 
-  const storeLines = eligibleStores.map(
-    (s) =>
-      `- ${s.name} (${s.distance}, ${PRICE_SYMBOL[s.priceTier]})${
-        s.specialty ? ` — ${s.specialty}` : ''
-      }`,
-  );
+  const storeSummary = eligibleStores
+    .map((s) => {
+      const meta = `${s.distance}, ${PRICE_SYMBOL[s.priceTier]}`;
+      if (ultraCompact) return `${s.name} (${meta})`;
+      const spec = compactSpecialty(s.specialty);
+      return spec ? `${s.name} (${meta} — ${spec})` : `${s.name} (${meta})`;
+    })
+    .join(ultraCompact ? '; ' : '\n- ');
 
-  const brandLines = settings.brandPreferences.map(
-    (bp) => `- ${bp.category}: ${bp.brands.join(', ')}${bp.notes ? ` (${bp.notes})` : ''}`,
-  );
+  const brandSummary = settings.brandPreferences
+    .filter((bp) => bp.brands.length > 0)
+    .map((bp) => `${bp.category}: ${bp.brands.join(', ')}`)
+    .join('; ');
 
   const routingRule =
     settings.splitPolicy === 'minimize_fees'
-      ? 'Pick ONE local vetted store (default to Sprouts for everyday organic value, or Draeger\'s if specialty/butcher/seafood dominates). Only create a 2nd cart at 99 Ranch Market or Eataly if there are Asian/Italian specialty items local stores lack.'
-      : 'Split across 2 vetted stores only when specialty items or quality clearly justify a second cart; otherwise stick to 1 local store.';
+      ? 'Pick 1 local vetted store (prefer value organic like Sprouts, or specialty/butcher like Draeger\'s when needed); only add a 2nd far specialty store if local stores lack specialty items.'
+      : 'Split across up to 2 vetted stores only when quality/specialty clearly justifies it; otherwise use 1 local store.';
+
+  const organicRule = settings.preferOrganic
+    ? `Organic by default where available (skip salt/water/leaveners); otherwise best regular match.${
+        !ultraCompact && settings.organicNotes && !/organic generally/i.test(settings.organicNotes)
+          ? ` (${settings.organicNotes})`
+          : ''
+      }`
+    : '';
+
+  const rules: string[] = [
+    'Use Instacart tool only (no browser/web scraping). Pick standard retail sizes fast; for broad items follow parenthetical hints or match the dish.',
+    routingRule,
+    ...(organicRule ? [organicRule] : []),
+    ...(brandSummary ? [`Preferred brands: ${brandSummary}.`] : []),
+  ];
+
+  const storeBlock = ultraCompact
+    ? `Stores (ZIP ${settings.postalCode}): ${storeSummary}`
+    : `Stores (ZIP ${settings.postalCode}):\n- ${storeSummary}`;
 
   return [
-    `${prefix} Quickly load an Instacart cart (ZIP ${settings.postalCode}) for "${projectTitle}".`,
-    '',
-    'IMPORTANT RULES:',
-    '- Use ONLY the Instacart integration/tool. Do NOT open Chrome, do NOT use the Browser tool, and do NOT scrape websites to compare prices or verify package sizes.',
-    '- Move fast: pick standard retail items from Instacart search results (e.g. a normal organic lemon, standard bunch of herbs, standard pack) and add them straight to the cart.',
-    '- Generic/broad ingredients: Follow any parenthetical recipe note (e.g. "mix of beef and pork", "28-oz"). If an item is still broad (e.g. "ground meat", "pasta", "cheese", "greens"), pick the standard retail product best suited to the named dish (e.g. 50/50 ground beef & pork for meatballs, rigatoni/penne for a pasta bake) instead of skipping or asking.',
-    `- ${routingRule}`,
-    settings.preferOrganic
-      ? `- Organic: ${settings.organicNotes || 'Prefer organic where available; if no organic listing exists, pick the best regular match without over-searching.'}`
-      : '- Organic: Not required unless tagged.',
-    ...(brandLines.length > 0 ? ['- Preferred brands (use if available in search, otherwise pick best match):', ...brandLines.map((l) => `  ${l}`)] : []),
-    '',
-    `ITEMS TO ADD (${items.length} only — I already have the other ingredients):`,
+    `${opener} an Instacart cart (ZIP ${settings.postalCode}) for "${projectTitle}" — add ONLY these ${items.length} items:`,
     ...itemLines,
     '',
-    `VETTED STORES (ZIP ${settings.postalCode}):`,
-    ...storeLines,
+    storeBlock,
     '',
-    'Add all items to the Instacart cart now and leave it ready for me to review & check out.',
+    `Rules: ${rules.join(' ')}`,
+    'Leave cart ready for me to review & check out.',
   ].join('\n');
+}
+
+export interface AgentLaunchResult {
+  url: string;
+  prefilled: boolean;
+  reason?: 'unsupported_host' | 'too_long';
 }
 
 export function buildAgentLaunchUrl(
   host: ShoppingSettings['agentHost'],
   prompt: string,
-): { url: string; prefilled: boolean } {
+): AgentLaunchResult {
   if (host === 'gemini') {
-    return { url: 'https://gemini.google.com/app', prefilled: false };
+    return {
+      url: 'https://gemini.google.com/app',
+      prefilled: false,
+      reason: 'unsupported_host',
+    };
   }
   const encoded = encodeURIComponent(prompt);
   if (encoded.length > MAX_QUERY_LEN) {
     return {
       url: host === 'claude' ? 'https://claude.ai/new' : 'https://chatgpt.com/',
       prefilled: false,
+      reason: 'too_long',
     };
   }
   if (host === 'claude') {
     return { url: `https://claude.ai/new?q=${encoded}`, prefilled: true };
   }
   return { url: `https://chatgpt.com/?q=${encoded}`, prefilled: true };
+}
+
+export function buildInstacartLaunch(
+  projectTitle: string,
+  items: ShoppingLineItem[],
+  settings: ShoppingSettings,
+): AgentLaunchResult & { prompt: string } {
+  const fullPrompt = buildInstacartPrompt(projectTitle, items, settings);
+  const direct = buildAgentLaunchUrl(settings.agentHost, fullPrompt);
+  if (direct.prefilled || direct.reason === 'unsupported_host') {
+    return { ...direct, prompt: fullPrompt };
+  }
+
+  const compactPrompt = buildInstacartPrompt(projectTitle, items, settings, {
+    ultraCompact: true,
+  });
+  const compactLaunch = buildAgentLaunchUrl(settings.agentHost, compactPrompt);
+  if (compactLaunch.prefilled) {
+    return { ...compactLaunch, prompt: compactPrompt };
+  }
+
+  return { ...direct, prompt: fullPrompt };
 }
