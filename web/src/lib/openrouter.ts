@@ -6,12 +6,14 @@ function getApiKey(): string {
   return key;
 }
 
+export const FAST_FALLBACK_MODEL = 'google/gemini-3.8-flash';
+
 export function getChatModel(): string {
   return process.env.OPENROUTER_CHAT_MODEL || 'google/gemini-4-neon';
 }
 
 export function getFastModel(): string {
-  return process.env.OPENROUTER_FAST_MODEL || 'google/gemini-4-neon';
+  return process.env.OPENROUTER_FAST_MODEL || FAST_FALLBACK_MODEL;
 }
 
 export function getEmbedModel(): string {
@@ -69,12 +71,20 @@ export interface ORToolDef {
   };
 }
 
+export interface ORReasoningConfig {
+  effort?: 'minimal' | 'low' | 'medium' | 'high';
+  max_tokens?: number;
+}
+
 export async function openRouterComplete(params: {
   model?: string;
   messages: ORMessage[];
   tools?: ORToolDef[];
   temperature?: number;
   responseFormat?: { type: 'json_object' };
+  reasoning?: ORReasoningConfig;
+  maxTokens?: number;
+  timeoutMs?: number;
 }) {
   const res = await fetch(`${OPENROUTER_BASE}/chat/completions`, {
     method: 'POST',
@@ -84,8 +94,11 @@ export async function openRouterComplete(params: {
       messages: params.messages,
       ...(params.tools ? { tools: params.tools, tool_choice: 'auto' } : {}),
       ...(params.responseFormat ? { response_format: params.responseFormat } : {}),
+      ...(params.reasoning ? { reasoning: params.reasoning } : {}),
+      ...(params.maxTokens ? { max_tokens: params.maxTokens } : {}),
       temperature: params.temperature ?? 0.3,
     }),
+    ...(params.timeoutMs ? { signal: AbortSignal.timeout(params.timeoutMs) } : {}),
   });
   if (!res.ok) {
     const body = await res.text().catch(() => '');
@@ -99,6 +112,8 @@ export async function openRouterStream(params: {
   messages: ORMessage[];
   tools?: ORToolDef[];
   temperature?: number;
+  reasoning?: ORReasoningConfig;
+  timeoutMs?: number;
 }): Promise<Response> {
   const res = await fetch(`${OPENROUTER_BASE}/chat/completions`, {
     method: 'POST',
@@ -107,9 +122,11 @@ export async function openRouterStream(params: {
       model: params.model || getChatModel(),
       messages: params.messages,
       ...(params.tools ? { tools: params.tools, tool_choice: 'auto' } : {}),
+      ...(params.reasoning ? { reasoning: params.reasoning } : {}),
       temperature: params.temperature ?? 0.4,
       stream: true,
     }),
+    ...(params.timeoutMs ? { signal: AbortSignal.timeout(params.timeoutMs) } : {}),
   });
   if (!res.ok) {
     const body = await res.text().catch(() => '');

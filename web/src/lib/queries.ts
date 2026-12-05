@@ -327,6 +327,7 @@ export interface SearchRecipesParams {
   role?: 'dish' | 'component' | 'both';
   includeIngredients?: string[];
   excludeIngredients?: string[];
+  excludeRecipeIds?: number[];
   untriedOnly?: boolean;
   cookedBefore?: boolean;
   minRating?: number;
@@ -349,6 +350,13 @@ export async function searchRecipes(params: SearchRecipesParams): Promise<Recipe
   const excludeIngs = (params.excludeIngredients || [])
     .map((s) => s.trim().toLowerCase())
     .filter(Boolean);
+  const excludeRecipeIds = Array.from(
+    new Set(
+      (params.excludeRecipeIds || [])
+        .map((n) => Number(n))
+        .filter((n) => Number.isInteger(n) && n > 0),
+    ),
+  );
 
   // Only compute embedding when semantic search is enabled and we have a natural-language query
   let vecLiteral: string | null = null;
@@ -416,6 +424,10 @@ export async function searchRecipes(params: SearchRecipesParams): Promise<Recipe
             WHERE ri.recipe_id = r.id
               AND (i.name ILIKE '%' || exc || '%' OR ri.raw_text ILIKE '%' || exc || '%')
           )
+        )
+        AND (
+          COALESCE(array_length(${excludeRecipeIds}::bigint[], 1), 0) = 0
+          OR NOT (r.id = ANY(${excludeRecipeIds}::bigint[]))
         )
     )
     SELECT

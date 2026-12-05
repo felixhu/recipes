@@ -57,6 +57,7 @@ export function CookView({
 
   const [data, setData] = useState<CookPayload | null>(matchingInitial);
   const [loading, setLoading] = useState(!matchingInitial);
+  const [loadError, setLoadError] = useState(false);
   const [regenerating, setRegenerating] = useState(false);
   const [pinnedRecipe, setPinnedRecipe] = useState<{
     recipeId: number;
@@ -76,6 +77,10 @@ export function CookView({
   });
   const [wakeActive, setWakeActive] = useState(false);
   const wakeRef = useRef<{ release: () => Promise<void> } | null>(null);
+  const inFlightRef = useRef(false);
+  const loadSeqRef = useRef(0);
+  const dataRef = useRef<CookPayload | null>(data);
+  dataRef.current = data;
   const onDataChangeRef = useRef(onDataChange);
   onDataChangeRef.current = onDataChange;
 
@@ -86,8 +91,15 @@ export function CookView({
 
   const load = useCallback(
     async (force = false, silent = false) => {
+      if (!force && inFlightRef.current) return;
+      inFlightRef.current = true;
+      const seq = ++loadSeqRef.current;
+
       if (force) setRegenerating(true);
-      else if (!silent) setLoading(true);
+      else if (!silent) {
+        setLoading(true);
+        setLoadError(false);
+      }
       try {
         const url = shareToken
           ? `/api/share/${encodeURIComponent(shareToken)}/cook`
@@ -95,8 +107,11 @@ export function CookView({
               force ? '&force=1' : ''
             }`;
         const res = await fetch(url, { cache: 'no-store' });
+        if (seq !== loadSeqRef.current) return;
         if (res.ok) {
           const payload: CookPayload = await res.json();
+          if (seq !== loadSeqRef.current) return;
+          setLoadError(false);
           updateData(payload);
           const payloadRecipes = payload.recipes ?? [];
           if (payload.steps.length > 0) {
@@ -120,16 +135,28 @@ export function CookView({
             setPinnedRecipe(null);
           }
           if (force) onToast('Timesheet regenerated');
+        } else {
+          if (!silent) setLoadError(true);
+          if (force) onToast('Could not rebuild cooking plan — try again');
+        }
+      } catch {
+        if (seq === loadSeqRef.current) {
+          if (!silent) setLoadError(true);
+          if (force) onToast('Could not rebuild cooking plan — try again');
         }
       } finally {
-        if (!silent) setLoading(false);
-        setRegenerating(false);
+        if (seq === loadSeqRef.current) {
+          inFlightRef.current = false;
+          if (!silent) setLoading(false);
+          setRegenerating(false);
+        }
       }
     },
     [activeProjectId, shareToken, onToast, updateData],
   );
 
   useEffect(() => {
+    inFlightRef.current = false;
     const alreadyFresh = Boolean(
       matchingInitial &&
         matchingInitial.projectId === activeProjectId &&
@@ -138,11 +165,23 @@ export function CookView({
     if (alreadyFresh && matchingInitial) {
       setData(matchingInitial);
       setLoading(false);
+      setLoadError(false);
+    } else if (
+      dataRef.current &&
+      (dataRef.current.projectId !== activeProjectId ||
+        (dataRef.current.recipeIdsHash && dataRef.current.recipeIdsHash !== recipeHash))
+    ) {
+      setData(null);
+      setLoading(true);
     }
     load(false, alreadyFresh);
-    const onFocus = () => load(false, true);
+    const onFocus = () => {
+      if (dataRef.current) load(false, true);
+    };
     window.addEventListener('focus', onFocus);
-    const poll = setInterval(() => load(false, true), 20000);
+    const poll = setInterval(() => {
+      if (dataRef.current) load(false, true);
+    }, 20000);
     return () => {
       window.removeEventListener('focus', onFocus);
       clearInterval(poll);
@@ -302,7 +341,23 @@ export function CookView({
     }
 
     if (!data) {
-      return <div className="empty-msg">Could not load cooking plan.</div>;
+      return (
+        <div className="empty-msg">
+          <div style={{ marginBottom: 10 }}>
+            {loadError
+              ? 'Cooking plan took too long or failed to load.'
+              : 'Could not load cooking plan.'}
+          </div>
+          <button
+            type="button"
+            className="btn-small"
+            onClick={() => load(false, false)}
+          >
+            {IC.refresh}
+            <span>Try again</span>
+          </button>
+        </div>
+      );
     }
 
     const steps = data.steps;

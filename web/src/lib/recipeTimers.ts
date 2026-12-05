@@ -1,6 +1,11 @@
 import { getSql } from '@/lib/db';
 import { shortTitle } from '@/lib/format';
-import { extractJsonObject, getFastModel, openRouterComplete } from '@/lib/openrouter';
+import {
+  FAST_FALLBACK_MODEL,
+  extractJsonObject,
+  getFastModel,
+  openRouterComplete,
+} from '@/lib/openrouter';
 import { getRecipeDetailsByIds } from '@/lib/queries';
 import type { RecipeDetail, StepTimerAnnotation } from '@/lib/types';
 
@@ -23,14 +28,10 @@ async function runExtractionAndSave(recipe: RecipeDetail): Promise<StepTimerAnno
   const rShort = shortTitle(recipe.title);
   const stepsPayload = flatSteps.map((s) => `[${s.stepIdx}] ${s.text}`).join('\n');
 
-  const res = await openRouterComplete({
-    model: getFastModel(),
-    temperature: 0,
-    responseFormat: { type: 'json_object' },
-    messages: [
-      {
-        role: 'system',
-        content: `You extract actionable kitchen timer durations from recipe steps.
+  const messages = [
+    {
+      role: 'system' as const,
+      content: `You extract actionable kitchen timer durations from recipe steps.
 Return ONLY JSON: {"timers": [{"stepIdx": number, "match": string, "sec": number, "label": string}]}
 
 Rules:
@@ -40,13 +41,39 @@ Rules:
 - For ranges like "10 to 12 minutes", set "sec" to the lower bound (600) so the cook checks early before burning.
 - "label" should be concise (2–4 words), e.g. "${rShort} · Simmer", "${rShort} · Bake", "${rShort} · Rest".
 - If a step has no actionable timer, omit it. If none exist in the whole recipe, return {"timers": []}.`,
-      },
-      {
-        role: 'user',
-        content: `Recipe: ${recipe.title}\n\nSteps:\n${stepsPayload}`,
-      },
-    ],
-  });
+    },
+    {
+      role: 'user' as const,
+      content: `Recipe: ${recipe.title}\n\nSteps:\n${stepsPayload}`,
+    },
+  ];
+
+  const primaryModel = getFastModel();
+  let res;
+  try {
+    res = await openRouterComplete({
+      model: primaryModel,
+      temperature: 0,
+      responseFormat: { type: 'json_object' },
+      reasoning: { effort: 'low' },
+      timeoutMs: 20_000,
+      messages,
+    });
+  } catch (err) {
+    if (primaryModel === FAST_FALLBACK_MODEL) throw err;
+    console.warn(
+      `recipeTimers primary model (${primaryModel}) failed for recipe ${recipe.id}, falling back to ${FAST_FALLBACK_MODEL}:`,
+      err instanceof Error ? err.message : err,
+    );
+    res = await openRouterComplete({
+      model: FAST_FALLBACK_MODEL,
+      temperature: 0,
+      responseFormat: { type: 'json_object' },
+      reasoning: { effort: 'low' },
+      timeoutMs: 20_000,
+      messages,
+    });
+  }
 
   const content = res?.choices?.[0]?.message?.content || '{"timers":[]}';
   const parsed = extractJsonObject<{ timers?: unknown[] }>(content);

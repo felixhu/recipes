@@ -1,6 +1,11 @@
 import { getSql } from '@/lib/db';
 import { computeRecipeIdsHash, shortTitle } from '@/lib/format';
-import { extractJsonObject, getFastModel, openRouterComplete } from '@/lib/openrouter';
+import {
+  FAST_FALLBACK_MODEL,
+  extractJsonObject,
+  getFastModel,
+  openRouterComplete,
+} from '@/lib/openrouter';
 import { getRecipeDetailsByIds } from '@/lib/queries';
 import { warmRecipeStepTimers } from '@/lib/recipeTimers';
 import type { CookPayload, ProjectItem, RecipeSummary, TimesheetStep } from '@/lib/types';
@@ -11,6 +16,90 @@ type CookProjectRef = Pick<
 > & { recipes?: RecipeSummary[] };
 
 const inFlightBuilds = new Map<string, Promise<CookPayload>>();
+
+let _leaseColumnsPromise: Promise<void> | null = null;
+
+function ensureLeaseColumns(): Promise<void> {
+  if (!_leaseColumnsPromise) {
+    _leaseColumnsPromise = (async () => {
+      const sql = getSql();
+      await sql`ALTER TABLE cook_timesheets ADD COLUMN IF NOT EXISTS generating_hash TEXT`;
+      await sql`ALTER TABLE cook_timesheets ADD COLUMN IF NOT EXISTS generating_at TIMESTAMPTZ`;
+    })().catch((err) => {
+      _leaseColumnsPromise = null;
+      throw err;
+    });
+  }
+  return _leaseColumnsPromise;
+}
+
+async function tryAcquireGenerationLease(projectId: string, hash: string): Promise<boolean> {
+  try {
+    await ensureLeaseColumns();
+    const sql = getSql();
+    const rows = (await sql`
+      INSERT INTO cook_timesheets (
+        project_id, recipe_ids_hash, steps_json, done_step_ids, generating_hash, generating_at
+      )
+      VALUES (${projectId}, '', '[]'::jsonb, '{}'::text[], ${hash}, NOW())
+      ON CONFLICT (project_id) DO UPDATE SET
+        generating_hash = EXCLUDED.generating_hash,
+        generating_at = NOW()
+      WHERE cook_timesheets.generating_hash IS DISTINCT FROM EXCLUDED.generating_hash
+         OR cook_timesheets.generating_at IS NULL
+         OR cook_timesheets.generating_at < NOW() - INTERVAL '45 seconds'
+      RETURNING project_id
+    `) as Record<string, unknown>[];
+    return rows.length > 0;
+  } catch (err) {
+    console.warn('tryAcquireGenerationLease failed, proceeding without lease:', err);
+    return true;
+  }
+}
+
+async function releaseGenerationLease(projectId: string, hash: string): Promise<void> {
+  try {
+    await ensureLeaseColumns();
+    const sql = getSql();
+    await sql`
+      UPDATE cook_timesheets
+      SET generating_hash = NULL, generating_at = NULL
+      WHERE project_id = ${projectId} AND generating_hash = ${hash}
+    `;
+  } catch {
+    // non-fatal
+  }
+}
+
+async function waitForConcurrentBuild(
+  proj: CookProjectRef,
+  hash: string,
+  maxWaitMs = 22_000,
+): Promise<CookPayload | null> {
+  const deadline = Date.now() + maxWaitMs;
+  const sql = getSql();
+  while (Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 1200));
+    const cached = await getCachedCookPayload(proj);
+    if (cached) return cached;
+    try {
+      const rows = (await sql`
+        SELECT generating_hash, generating_at
+        FROM cook_timesheets
+        WHERE project_id = ${proj.id}
+        LIMIT 1
+      `) as Record<string, unknown>[];
+      const row = rows[0];
+      if (!row || String(row.generating_hash || '') !== hash) {
+        // Other worker released the lease (either finished or errored)
+        return await getCachedCookPayload(proj);
+      }
+    } catch {
+      return null;
+    }
+  }
+  return await getCachedCookPayload(proj);
+}
 
 /**
  * Fast DB-only cache lookup for a project's cooking timesheet.
@@ -90,19 +179,17 @@ async function generateAndCacheCookPayload(
       title: d.title,
       short: shortTitle(d.title),
       totalMinutes: d.totalMinutes,
-      ingredients: d.ingredients.map((i) => i.rawText).slice(0, 30),
+      ingredients: d.ingredients
+        .map((i) => i.canonicalName || i.rawText)
+        .slice(0, 20),
       steps: flatSteps.map((s) => `[${s.idx}] ${s.text}`),
     };
   });
 
-  const resp = await openRouterComplete({
-    model: getFastModel(),
-    temperature: 0.2,
-    responseFormat: { type: 'json_object' },
-    messages: [
-      {
-        role: 'system',
-        content: `You are an expert line-cook expediter creating a calm, realistic, interleaved cooking timesheet so all dishes finish hot together.
+  const messages = [
+    {
+      role: 'system' as const,
+      content: `You are an expert line-cook expediter creating a calm, realistic, interleaved cooking timesheet so all dishes finish hot together.
 Return ONLY valid JSON:
 {
   "steps": [
@@ -126,13 +213,39 @@ Rules:
 - "desc" summarizes the real recipe's action accurately (do NOT invent ingredients or temperatures not in the recipe).
 - "timers" contains only real cook/bake/simmer/rest durations mentioned in that step (empty array [] if none). "sec" is integer seconds; "label" is 2–4 words.
 - Keep the total timeline clean and scannable (typically 5–14 cards total).`,
-      },
-      {
-        role: 'user',
-        content: JSON.stringify({ recipes: recipeContexts }),
-      },
-    ],
-  });
+    },
+    {
+      role: 'user' as const,
+      content: JSON.stringify({ recipes: recipeContexts }),
+    },
+  ];
+
+  const primaryModel = getFastModel();
+  let resp;
+  try {
+    resp = await openRouterComplete({
+      model: primaryModel,
+      temperature: 0.2,
+      responseFormat: { type: 'json_object' },
+      reasoning: { effort: 'low' },
+      timeoutMs: 28_000,
+      messages,
+    });
+  } catch (err) {
+    if (primaryModel === FAST_FALLBACK_MODEL) throw err;
+    console.warn(
+      `cook timesheet primary model (${primaryModel}) failed for project ${proj.id}, falling back to ${FAST_FALLBACK_MODEL}:`,
+      err instanceof Error ? err.message : err,
+    );
+    resp = await openRouterComplete({
+      model: FAST_FALLBACK_MODEL,
+      temperature: 0.2,
+      responseFormat: { type: 'json_object' },
+      reasoning: { effort: 'low' },
+      timeoutMs: 25_000,
+      messages,
+    });
+  }
 
   const content = resp?.choices?.[0]?.message?.content || '{"steps":[]}';
   const parsed = extractJsonObject<{ steps?: unknown[] }>(content);
@@ -182,9 +295,12 @@ Rules:
     const currentHash = computeRecipeIdsHash(currentRows.map((r) => Number(r.recipe_id)));
 
     if (currentHash === hash) {
+      await ensureLeaseColumns();
       await sql`
-        INSERT INTO cook_timesheets (project_id, recipe_ids_hash, steps_json, done_step_ids, generated_at)
-        VALUES (${proj.id}, ${hash}, ${JSON.stringify(cleanSteps)}::jsonb, '{}'::text[], NOW())
+        INSERT INTO cook_timesheets (
+          project_id, recipe_ids_hash, steps_json, done_step_ids, generated_at, generating_hash, generating_at
+        )
+        VALUES (${proj.id}, ${hash}, ${JSON.stringify(cleanSteps)}::jsonb, '{}'::text[], NOW(), NULL, NULL)
         ON CONFLICT (project_id)
         DO UPDATE SET
           recipe_ids_hash = EXCLUDED.recipe_ids_hash,
@@ -194,7 +310,9 @@ Rules:
             THEN cook_timesheets.done_step_ids
             ELSE '{}'::text[]
           END,
-          generated_at = NOW()
+          generated_at = NOW(),
+          generating_hash = NULL,
+          generating_at = NULL
       `;
     }
   }
@@ -247,7 +365,23 @@ export async function buildCookPayload(
       };
     }
 
-    const promise = generateAndCacheCookPayload(proj, hash, false).finally(() => {
+    const promise = (async () => {
+      const acquired = await tryAcquireGenerationLease(proj.id, hash);
+      if (!acquired) {
+        const waited = await waitForConcurrentBuild(proj, hash);
+        if (waited) return waited;
+        // Lease expired or other worker failed — take over cleanly
+        await tryAcquireGenerationLease(proj.id, hash);
+      }
+      try {
+        // Re-check cache once after acquiring lease in case another worker just finished
+        const freshCached = await getCachedCookPayload(proj);
+        if (freshCached) return freshCached;
+        return await generateAndCacheCookPayload(proj, hash, false);
+      } finally {
+        await releaseGenerationLease(proj.id, hash);
+      }
+    })().finally(() => {
       if (inFlightBuilds.get(inflightKey) === promise) {
         inFlightBuilds.delete(inflightKey);
       }
@@ -256,7 +390,12 @@ export async function buildCookPayload(
     return promise;
   }
 
-  return generateAndCacheCookPayload(proj, hash, true);
+  await tryAcquireGenerationLease(proj.id, hash);
+  try {
+    return await generateAndCacheCookPayload(proj, hash, true);
+  } finally {
+    await releaseGenerationLease(proj.id, hash);
+  }
 }
 
 /**

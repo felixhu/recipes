@@ -220,6 +220,8 @@ export function ProjectsView({
     } finally {
       setSending(false);
       setStreamStatus('');
+      setStreamText('');
+      setStreamProposed([]);
     }
   }
 

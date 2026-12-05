@@ -61,7 +61,18 @@ const TOOLS: ORToolDef[] = [
           exclude_ingredients: {
             type: 'array',
             items: { type: 'string' },
-            description: 'Ingredients to exclude (e.g. ["dairy", "peanuts"]).',
+            description: 'Ingredients to exclude (e.g. ["pork", "shellfish", "dairy", "chile", "jalapeno", "cayenne"]).',
+          },
+          exclude_recipe_ids: {
+            type: 'array',
+            items: { type: 'number' },
+            description:
+              'Additional recipe IDs to exclude from results (recipes already shown in this project are excluded automatically by default).',
+          },
+          include_already_shown: {
+            type: 'boolean',
+            description:
+              'Set true ONLY if the user explicitly asks to search for or revisit a recipe already shown earlier in this project.',
           },
           untried_only: {
             type: 'boolean',
@@ -111,19 +122,37 @@ const TOOLS: ORToolDef[] = [
     function: {
       name: 'propose_recipes',
       description:
-        'Attach verified real recipe cards to your response and optionally update the project pinned recipe set and title.',
+        'Attach NEW verified real recipe cards to your response and optionally update the project pinned recipe set and title.',
       parameters: {
         type: 'object',
         properties: {
           recipe_ids: {
             type: 'array',
             items: { type: 'number' },
-            description: 'Ordered list of real recipe IDs to show as cards in this reply.',
+            description:
+              'Ordered list of ONLY NEW real recipe IDs to show as cards in this reply. Do NOT repeat recipes already proposed earlier in this project unless the user explicitly asks for them by name.',
+          },
+          set_action: {
+            type: 'string',
+            enum: ['replace', 'swap', 'add', 'none'],
+            description:
+              'How to update the project pinned recipe set: "replace" replaces the entire pinned set with recipe_ids (initial plan or full refresh); "swap" removes remove_recipe_ids from the pinned set and adds recipe_ids (keeps unchanged pinned dishes without re-showing their cards); "add" appends recipe_ids to the pinned set; "none" shows recipe_ids as browsable options without changing the pinned set.',
+          },
+          remove_recipe_ids: {
+            type: 'array',
+            items: { type: 'number' },
+            description:
+              'Recipe IDs to remove from the project pinned set (used with set_action="swap" or when dropping non-compliant/unwanted dishes).',
           },
           update_project_set: {
             type: 'boolean',
             description:
-              'If true, sets the project active recipe set to these recipe_ids (use true when building or swapping a meal plan; false when just offering extra side options to browse).',
+              'Deprecated alias for set_action (true="replace", false="none"). Prefer set_action.',
+          },
+          allow_previously_shown: {
+            type: 'boolean',
+            description:
+              'Set true ONLY if the user explicitly asked by name to bring back a recipe already shown earlier in this project.',
           },
           suggested_title: {
             type: 'string',
@@ -194,6 +223,24 @@ export async function POST(req: NextRequest) {
       };
 
       try {
+        const pinnedIdSet = new Set<number>(project.recipeIds);
+        const previouslyProposedMap = new Map<number, RecipeSummary>();
+        for (const m of history) {
+          if (m.role === 'assistant' && m.proposedRecipes) {
+            for (const r of m.proposedRecipes) {
+              previouslyProposedMap.set(r.id, r);
+            }
+          }
+        }
+        const previouslyProposedIds = new Set<number>(previouslyProposedMap.keys());
+        const alreadyInProjectIds = new Set<number>([
+          ...previouslyProposedIds,
+          ...pinnedIdSet,
+        ]);
+        const dismissedRecipes = Array.from(previouslyProposedMap.values()).filter(
+          (r) => !pinnedIdSet.has(r.id),
+        );
+
         const currentSetDesc = project.recipes.length
           ? project.recipes
               .map(
@@ -205,18 +252,30 @@ export async function POST(req: NextRequest) {
               .join('\n')
           : '(none yet)';
 
+        const dismissedDesc = dismissedRecipes.length
+          ? `\nPreviously shown in this project and NOT pinned (user skipped or removed — DO NOT recommend again unless explicitly asked by name):\n${dismissedRecipes
+              .map((r) => `- [${r.id}] ${r.title}`)
+              .join('\n')}`
+          : '';
+
         const systemPrompt = `You are a culinary meal-planning assistant for a home cook's private library of 4,720 real recipes (Alice Waters / Chez Panisse, Paula Wolfert, David Lebovitz, Fallow, The Guardian, Great British Chefs, Smitten Kitchen, King Arthur Baking, RecipeTin Eats, House Favorites, and more).
 
 CRITICAL RULES:
 1. REAL RECIPES ONLY: Never invent a recipe, never fabricate a recipe ID, never rewrite or modify recipe amounts/steps. Every dish you recommend MUST come from search_recipes in this conversation.
 2. ALWAYS call search_recipes first when the user wants ideas, swaps, additions, or answers about their library. Use get_recipe_details on your top candidates to verify oven temps, parallel cookability, freezer suitability, shared ingredients, or past personal notes.
-3. ALWAYS call propose_recipes before writing your final reply whenever recommending or updating a set of dishes, so interactive recipe cards render beneath your message.
-4. Keep replies warm, crisp, editorial, and concise (2–4 sentences). Explain *why* the dishes work together (timing, oven temps, freezer friendliness, shared ingredients) without listing out full ingredient lists (the user taps the recipe cards to read them).
-5. If the user asks for "new recipes I haven't made", use untried_only=true. If they ask for "favorites" or "recipes I love", use min_rating=4 (and if none are rated yet, tell them gently and search normally).
+3. NO REPEAT RECIPES: Never re-serve recipes already proposed in earlier turns of this project (whether currently pinned or previously skipped/removed) unless the user explicitly asks by name to revisit one. search_recipes automatically excludes already-shown recipes so every query surfaces fresh dishes from the library.
+4. SWAPPING VS REPLACING:
+   - ALWAYS call propose_recipes before writing your final reply whenever recommending, swapping, or updating dishes.
+   - When keeping some currently pinned recipes and swapping out others, use set_action="swap" with remove_recipe_ids=[ids to remove] and recipe_ids=[ONLY the brand-new replacement IDs]. Never re-list unchanged pinned recipes in recipe_ids — they remain pinned automatically.
+   - When creating an initial plan or giving a completely fresh set, use set_action="replace" with all-new recipe_ids.
+   - When adding dishes to the current set, use set_action="add". When just offering extra options to browse, use set_action="none".
+5. STRICT DIETARY & CONSTRAINT COMPLIANCE: When the user adds or changes constraints (e.g. kosher-style / no pork or shellfish, nut-free, dairy-free, vegetarian, not spicy), ALWAYS pass exclude_ingredients to search_recipes AND call get_recipe_details on any currently pinned recipes you plan to keep to verify their actual ingredient list has zero violations. If a pinned recipe violates the constraint (e.g. contains pork or red pepper flakes), remove it via remove_recipe_ids and replace it with a real compliant recipe — NEVER tell the user to keep a non-compliant recipe by modifying it.
+6. Keep replies warm, crisp, editorial, and concise (2–4 sentences). Explain *why* the dishes work together (timing, oven temps, freezer friendliness, shared ingredients) without listing out full ingredient lists (the user taps the recipe cards to read them).
+7. If the user asks for "new recipes I haven't made", use untried_only=true. If they ask for "favorites" or "recipes I love", use min_rating=4 (and if none are rated yet, tell them gently and search normally).
 
 Current project: "${project.title}"
 Current pinned recipe set:
-${currentSetDesc}`;
+${currentSetDesc}${dismissedDesc}`;
 
         const messages: ORMessage[] = [{ role: 'system', content: systemPrompt }];
         const recent = history.slice(-14);
@@ -242,6 +301,8 @@ ${currentSetDesc}`;
             messages,
             tools: TOOLS,
             temperature: 0.35,
+            reasoning: { effort: 'low' },
+            timeoutMs: 35_000,
           });
           const choice = resp?.choices?.[0];
           const msg = choice?.message;
@@ -269,7 +330,6 @@ ${currentSetDesc}`;
           let calledProposeThisTurn = false;
           for (const tc of toolCalls) {
             const fnName = tc.function?.name;
-            if (fnName === 'propose_recipes') calledProposeThisTurn = true;
             let args: Record<string, unknown> = {};
             try {
               args = JSON.parse(tc.function?.arguments || '{}');
@@ -285,17 +345,27 @@ ${currentSetDesc}`;
                 : 'Searching 4,720 recipes…';
               send('status', { text: qLabel });
 
-              const results = await searchRecipes({
+              const explicitExcludeIds = Array.isArray(args.exclude_recipe_ids)
+                ? args.exclude_recipe_ids
+                    .map(Number)
+                    .filter((n) => Number.isInteger(n) && n > 0)
+                : [];
+              const autoExclude = args.include_already_shown !== true && alreadyInProjectIds.size > 0;
+              const combinedExcludeIds = autoExclude
+                ? Array.from(new Set([...explicitExcludeIds, ...alreadyInProjectIds]))
+                : explicitExcludeIds;
+
+              const baseSearchParams = {
                 query: typeof args.query === 'string' ? args.query : undefined,
                 author: typeof args.author === 'string' ? args.author : undefined,
                 maxMinutes: typeof args.max_minutes === 'number' ? args.max_minutes : undefined,
                 effort:
                   args.effort === 'easy' || args.effort === 'medium' || args.effort === 'project'
-                    ? args.effort
+                    ? (args.effort as 'easy' | 'medium' | 'project')
                     : undefined,
                 role:
                   args.role === 'dish' || args.role === 'component' || args.role === 'both'
-                    ? args.role
+                    ? (args.role as 'dish' | 'component' | 'both')
                     : undefined,
                 includeIngredients: Array.isArray(args.include_ingredients)
                   ? args.include_ingredients.map(String)
@@ -309,7 +379,20 @@ ${currentSetDesc}`;
                 feedbackQuery:
                   typeof args.feedback_query === 'string' ? args.feedback_query : undefined,
                 limit: typeof args.limit === 'number' ? Math.min(args.limit, 28) : 18,
+              };
+
+              let results = await searchRecipes({
+                ...baseSearchParams,
+                excludeRecipeIds: combinedExcludeIds,
               });
+              let fellBackToAlreadyShown = false;
+              if (results.length === 0 && autoExclude) {
+                results = await searchRecipes({
+                  ...baseSearchParams,
+                  excludeRecipeIds: explicitExcludeIds,
+                });
+                fellBackToAlreadyShown = results.length > 0;
+              }
 
               messages.push({
                 role: 'tool',
@@ -317,7 +400,13 @@ ${currentSetDesc}`;
                 name: 'search_recipes',
                 content: JSON.stringify({
                   count: results.length,
-                  recipes: results.map(summarizeForLLM),
+                  excluded_previously_shown: autoExclude && !fellBackToAlreadyShown,
+                  recipes: results.map((r) => ({
+                    ...summarizeForLLM(r),
+                    ...(alreadyInProjectIds.has(r.id)
+                      ? { already_shown_in_project: true }
+                      : {}),
+                  })),
                 }),
               });
             } else if (fnName === 'get_recipe_details') {
@@ -359,19 +448,96 @@ ${currentSetDesc}`;
               const rawIds = Array.isArray(args.recipe_ids)
                 ? args.recipe_ids.map(Number).filter((n) => Number.isInteger(n) && n > 0)
                 : [];
+              const removeIds = Array.isArray(args.remove_recipe_ids)
+                ? Array.from(
+                    new Set(
+                      args.remove_recipe_ids
+                        .map(Number)
+                        .filter((n) => Number.isInteger(n) && n > 0),
+                    ),
+                  )
+                : [];
               const uniqueIds = Array.from(new Set(rawIds)).slice(0, 8);
+              const allowPreviouslyShown = Boolean(args.allow_previously_shown);
+
               const [verified, proposedDetails] = await Promise.all([
                 getRecipeSummariesByIds(uniqueIds),
                 getRecipeDetailsByIds(uniqueIds),
               ]);
-              proposedIds = verified.map((r) => r.id);
+              const verifiedIds = verified.map((r) => r.id);
+              const freshIds = verifiedIds.filter((id) => !previouslyProposedIds.has(id));
+              const repeatedIds = verifiedIds.filter((id) => previouslyProposedIds.has(id));
 
-              if (args.update_project_set !== false && proposedIds.length > 0) {
+              // Guard: reject proposals that ONLY repeat recipes already shown in this project
+              if (
+                previouslyProposedIds.size > 0 &&
+                verifiedIds.length > 0 &&
+                freshIds.length === 0 &&
+                !allowPreviouslyShown &&
+                step < 4
+              ) {
+                messages.push({
+                  role: 'tool',
+                  tool_call_id: tc.id,
+                  name: 'propose_recipes',
+                  content: JSON.stringify({
+                    ok: false,
+                    error:
+                      'All recipe_ids were already shown in earlier turns of this project. Call search_recipes to pick fresh recipes from the library (already-shown recipes are filtered out automatically). If keeping some pinned dishes and swapping others, use set_action="swap" with remove_recipe_ids and pass ONLY the new replacement recipe IDs in recipe_ids. Set allow_previously_shown=true only if the user explicitly requested those exact dishes by name.',
+                    repeated_ids: repeatedIds,
+                  }),
+                });
+                continue;
+              }
+
+              calledProposeThisTurn = true;
+
+              const rawAction = typeof args.set_action === 'string' ? args.set_action : '';
+              const setAction: 'replace' | 'swap' | 'add' | 'none' =
+                rawAction === 'replace' ||
+                rawAction === 'swap' ||
+                rawAction === 'add' ||
+                rawAction === 'none'
+                  ? rawAction
+                  : removeIds.length > 0
+                  ? 'swap'
+                  : args.update_project_set === false
+                  ? 'none'
+                  : 'replace';
+
+              // Only render fresh cards when the model mixed already-shown dishes into a replace/swap call
+              const cardIds =
+                !allowPreviouslyShown && freshIds.length > 0 && repeatedIds.length > 0
+                  ? freshIds
+                  : verifiedIds;
+              const cardIdSet = new Set(cardIds);
+              const cardSummaries = verified.filter((r) => cardIdSet.has(r.id));
+              const cardDetails = proposedDetails.filter((r) => cardIdSet.has(r.id));
+              proposedIds = cardIds;
+
+              // Compute updated pinned recipe set cleanly
+              let nextPinnedIds: number[] | null = null;
+              if (setAction === 'replace' && verifiedIds.length > 0) {
+                const removeSet = new Set(removeIds);
+                nextPinnedIds = verifiedIds.filter((id) => !removeSet.has(id));
+              } else if (setAction === 'swap') {
+                const removeSet = new Set(removeIds);
+                const kept = project.recipeIds.filter((id) => !removeSet.has(id));
+                nextPinnedIds = Array.from(new Set([...kept, ...verifiedIds]));
+              } else if (setAction === 'add' && verifiedIds.length > 0) {
+                nextPinnedIds = Array.from(new Set([...project.recipeIds, ...verifiedIds]));
+              } else if (setAction === 'none' && removeIds.length > 0) {
+                const removeSet = new Set(removeIds);
+                nextPinnedIds = project.recipeIds.filter((id) => !removeSet.has(id));
+              }
+
+              const updatedSet = nextPinnedIds !== null;
+              if (nextPinnedIds !== null) {
                 await sql`DELETE FROM project_recipes WHERE project_id = ${projectId}`;
-                for (let i = 0; i < proposedIds.length; i++) {
+                for (let i = 0; i < nextPinnedIds.length; i++) {
                   await sql`
                     INSERT INTO project_recipes (project_id, recipe_id, position)
-                    VALUES (${projectId}, ${proposedIds[i]}, ${i})
+                    VALUES (${projectId}, ${nextPinnedIds[i]}, ${i})
                     ON CONFLICT DO NOTHING
                   `;
                 }
@@ -394,10 +560,10 @@ ${currentSetDesc}`;
               }
 
               send('proposed', {
-                recipes: verified,
-                recipeDetails: proposedDetails,
+                recipes: cardSummaries,
+                recipeDetails: cardDetails,
                 title: updatedTitle,
-                updatedSet: args.update_project_set !== false && proposedIds.length > 0,
+                updatedSet,
               });
 
               messages.push({
@@ -407,6 +573,10 @@ ${currentSetDesc}`;
                 content: JSON.stringify({
                   ok: true,
                   attached_ids: proposedIds,
+                  ...(nextPinnedIds ? { pinned_set_ids: nextPinnedIds } : {}),
+                  ...(repeatedIds.length > 0 && cardIds.length !== verifiedIds.length
+                    ? { omitted_already_shown_cards: repeatedIds }
+                    : {}),
                 }),
               });
             } else {
@@ -419,13 +589,15 @@ ${currentSetDesc}`;
             }
           }
 
-          // After propose_recipes has run, stream the final natural-language explanation directly!
-          if (calledProposeThisTurn) {
+          // After propose_recipes has run (or on the final tool round), stream the final reply directly!
+          if (calledProposeThisTurn || step === 4) {
             send('status', { text: '' });
             const streamRes = await openRouterStream({
               model: getChatModel(),
               messages,
               temperature: 0.4,
+              reasoning: { effort: 'low' },
+              timeoutMs: 30_000,
             });
             const reader = streamRes.body?.getReader();
             if (reader) {
