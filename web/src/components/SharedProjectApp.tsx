@@ -13,7 +13,7 @@ import type { CookPayload, ProjectItem, RecipeDetail } from '@/lib/types';
 interface SharedProjectAppProps {
   project: ProjectItem;
   shareToken: string;
-  initialTab?: 'shopping' | 'cook';
+  initialTab?: 'cook' | 'shopping';
   initialCook?: CookPayload | null;
   initialRecipes?: RecipeDetail[];
 }
@@ -21,11 +21,11 @@ interface SharedProjectAppProps {
 export function SharedProjectApp({
   project,
   shareToken,
-  initialTab = 'shopping',
+  initialTab = 'cook',
   initialCook = null,
   initialRecipes = [],
 }: SharedProjectAppProps) {
-  const [tab, setTab] = useState<'shopping' | 'cook'>(initialTab);
+  const [tab, setTab] = useState<'cook' | 'shopping'>(initialTab);
   const [cookData, setCookData] = useState<CookPayload | null>(initialCook);
   const [recipeCache, setRecipeCache] = useState<Record<string, RecipeDetail>>(() => {
     const map: Record<string, RecipeDetail> = {};
@@ -95,19 +95,19 @@ export function SharedProjectApp({
         <nav className="sidebar-nav" aria-label="Primary">
           <button
             type="button"
-            className={`sidebar-link ${tab === 'shopping' ? 'is-active' : ''}`}
-            onClick={() => setTab('shopping')}
-          >
-            {IC.shopping}
-            <span>Shopping</span>
-          </button>
-          <button
-            type="button"
             className={`sidebar-link ${tab === 'cook' ? 'is-active' : ''}`}
             onClick={() => setTab('cook')}
           >
             {IC.cook}
             <span>Cook</span>
+          </button>
+          <button
+            type="button"
+            className={`sidebar-link ${tab === 'shopping' ? 'is-active' : ''}`}
+            onClick={() => setTab('shopping')}
+          >
+            {IC.shopping}
+            <span>Shopping</span>
           </button>
         </nav>
 
@@ -139,15 +139,6 @@ export function SharedProjectApp({
 
       {/* Main Content Area */}
       <main className="app-main">
-        {tab === 'shopping' && (
-          <ShoppingView
-            activeProjectId={project.id}
-            shareToken={shareToken}
-            onOpenRecipe={(rid) => setRecipeSheet({ recipeId: rid, focusStepIdx: null })}
-            onToast={showToast}
-          />
-        )}
-
         {tab === 'cook' && (
           <CookView
             activeProjectId={project.id}
@@ -168,7 +159,16 @@ export function SharedProjectApp({
           />
         )}
 
-        {/* Mobile Timer Dock + Bottom Tab Bar (Shopping & Cook only) */}
+        {tab === 'shopping' && (
+          <ShoppingView
+            activeProjectId={project.id}
+            shareToken={shareToken}
+            onOpenRecipe={(rid) => setRecipeSheet({ recipeId: rid, focusStepIdx: null })}
+            onToast={showToast}
+          />
+        )}
+
+        {/* Mobile Timer Dock + Bottom Tab Bar (Cook & Shopping only) */}
         <div className="mobile-only">
           <TimerDock
             timers={timers}
@@ -180,19 +180,19 @@ export function SharedProjectApp({
           <nav className="tab-nav" aria-label="Primary">
             <button
               type="button"
-              className={`tab-link ${tab === 'shopping' ? 'is-active' : ''}`}
-              onClick={() => setTab('shopping')}
-            >
-              {IC.shopping}
-              <span className="tab-label">Shopping</span>
-            </button>
-            <button
-              type="button"
               className={`tab-link ${tab === 'cook' ? 'is-active' : ''}`}
               onClick={() => setTab('cook')}
             >
               {IC.cook}
               <span className="tab-label">Cook</span>
+            </button>
+            <button
+              type="button"
+              className={`tab-link ${tab === 'shopping' ? 'is-active' : ''}`}
+              onClick={() => setTab('shopping')}
+            >
+              {IC.shopping}
+              <span className="tab-label">Shopping</span>
             </button>
           </nav>
         </div>

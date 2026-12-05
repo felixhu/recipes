@@ -26,7 +26,7 @@ export function CambridgeApp({
   initialRecipes = [],
 }: CambridgeAppProps) {
   const router = useRouter();
-  const [tab, setTab] = useState<'projects' | 'shopping' | 'cook'>('projects');
+  const [tab, setTab] = useState<'projects' | 'cook' | 'shopping'>('cook');
   const [projects, setProjects] = useState<ProjectItem[]>(initialProjects);
   const [cookCache, setCookCache] = useState<Record<string, CookPayload>>(() =>
     initialCook ? { [initialCook.projectId]: initialCook } : {},
@@ -296,19 +296,19 @@ export function CambridgeApp({
           </button>
           <button
             type="button"
-            className={`sidebar-link ${tab === 'shopping' ? 'is-active' : ''}`}
-            onClick={() => setTab('shopping')}
-          >
-            {IC.shopping}
-            <span>Shopping</span>
-          </button>
-          <button
-            type="button"
             className={`sidebar-link ${tab === 'cook' ? 'is-active' : ''}`}
             onClick={() => setTab('cook')}
           >
             {IC.cook}
             <span>Cook</span>
+          </button>
+          <button
+            type="button"
+            className={`sidebar-link ${tab === 'shopping' ? 'is-active' : ''}`}
+            onClick={() => setTab('shopping')}
+          >
+            {IC.shopping}
+            <span>Shopping</span>
           </button>
         </nav>
 
@@ -365,20 +365,6 @@ export function CambridgeApp({
           />
         )}
 
-        {tab === 'shopping' && activeProjectId && (
-          <ShoppingView
-            activeProjectId={activeProjectId}
-            onOpenRecipe={(rid) =>
-              setRecipeSheet({
-                recipeId: rid,
-                focusStepIdx: null,
-                projectId: activeProjectId,
-              })
-            }
-            onToast={showToast}
-          />
-        )}
-
         {tab === 'cook' && activeProjectId && (
           <CookView
             activeProjectId={activeProjectId}
@@ -406,6 +392,20 @@ export function CambridgeApp({
           />
         )}
 
+        {tab === 'shopping' && activeProjectId && (
+          <ShoppingView
+            activeProjectId={activeProjectId}
+            onOpenRecipe={(rid) =>
+              setRecipeSheet({
+                recipeId: rid,
+                focusStepIdx: null,
+                projectId: activeProjectId,
+              })
+            }
+            onToast={showToast}
+          />
+        )}
+
         {/* Mobile Timer Dock + Bottom Tab Bar */}
         <div className="mobile-only">
           <TimerDock
@@ -429,19 +429,19 @@ export function CambridgeApp({
             </button>
             <button
               type="button"
-              className={`tab-link ${tab === 'shopping' ? 'is-active' : ''}`}
-              onClick={() => setTab('shopping')}
-            >
-              {IC.shopping}
-              <span className="tab-label">Shopping</span>
-            </button>
-            <button
-              type="button"
               className={`tab-link ${tab === 'cook' ? 'is-active' : ''}`}
               onClick={() => setTab('cook')}
             >
               {IC.cook}
               <span className="tab-label">Cook</span>
+            </button>
+            <button
+              type="button"
+              className={`tab-link ${tab === 'shopping' ? 'is-active' : ''}`}
+              onClick={() => setTab('shopping')}
+            >
+              {IC.shopping}
+              <span className="tab-label">Shopping</span>
             </button>
           </nav>
         </div>

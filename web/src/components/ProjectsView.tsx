@@ -413,20 +413,7 @@ export function ProjectsView({
       >
         <div className="proj-row-head">
           <div className="card-title">{p.title}</div>
-          {isAct ? (
-            <span className="active-tag">Active</span>
-          ) : (
-            <button
-              type="button"
-              className="link-btn"
-              onClick={(e) => {
-                e.stopPropagation();
-                onActivateProject(p.id);
-              }}
-            >
-              Make active
-            </button>
-          )}
+          {isAct && <span className="active-tag">Active</span>}
         </div>
         {p.recipes.length > 0 ? (
           <>
@@ -494,7 +481,7 @@ export function ProjectsView({
               type="button"
               className={`btn-small ${effectiveProject.shareToken ? 'yellow' : ''}`}
               onClick={() => setShareProjectId(effectiveProject.id)}
-              title="Share Shopping & Cook link"
+              title="Share Cook & Shopping link"
             >
               {IC.share}
               <span>{effectiveProject.shareToken ? 'Shared' : 'Share'}</span>

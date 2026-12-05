@@ -163,8 +163,8 @@ export function ShareProjectSheet({
 
         <div className="sheet-body">
           <p className="share-lead">
-            Anyone with this link can open just this project&apos;s <strong>Shopping</strong> and{' '}
-            <strong>Cook</strong> tabs without signing in.
+            Anyone with this link can open just this project&apos;s <strong>Cook</strong> and{' '}
+            <strong>Shopping</strong> tabs without signing in.
           </p>
 
           {busy === 'create' && !token ? (
