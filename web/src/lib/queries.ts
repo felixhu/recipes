@@ -338,7 +338,7 @@ export interface SearchRecipesParams {
 
 export async function searchRecipes(params: SearchRecipesParams): Promise<RecipeSummary[]> {
   const sql = getSql();
-  const limit = Math.min(Math.max(params.limit ?? 20, 1), 40);
+  const limit = Math.min(Math.max(params.limit ?? 20, 1), 50);
   const queryText = (params.query || '').trim();
   const semanticText = (params.semanticQuery || queryText).trim();
   const author = (params.author || '').trim();

@@ -92,7 +92,7 @@ const TOOLS: ORToolDef[] = [
           },
           limit: {
             type: 'number',
-            description: 'Max results to return (default 18, max 30).',
+            description: 'Max results to return (default 20, max 50). Use 30–50 when the user asks for many recipes or a specific larger count.',
           },
         },
       },
@@ -130,7 +130,7 @@ const TOOLS: ORToolDef[] = [
             type: 'array',
             items: { type: 'number' },
             description:
-              'Ordered list of ONLY NEW real recipe IDs to show as cards in this reply. Do NOT repeat recipes already proposed earlier in this project unless the user explicitly asks for them by name.',
+              'Ordered list of ONLY NEW real recipe IDs to show as cards in this reply (default 5; up to 30 when the user asks for more or a specific count). Do NOT repeat recipes already proposed earlier in this project unless the user explicitly asks for them by name.',
           },
           set_action: {
             type: 'string',
@@ -263,14 +263,18 @@ export async function POST(req: NextRequest) {
 CRITICAL RULES:
 1. REAL RECIPES ONLY: Never invent a recipe, never fabricate a recipe ID, never rewrite or modify recipe amounts/steps. Every dish you recommend MUST come from search_recipes in this conversation.
 2. ALWAYS call search_recipes first when the user wants ideas, swaps, additions, or answers about their library. Use get_recipe_details on your top candidates to verify oven temps, parallel cookability, freezer suitability, shared ingredients, or past personal notes.
-3. NO REPEAT RECIPES: Never re-serve recipes already proposed in earlier turns of this project (whether currently pinned or previously skipped/removed) unless the user explicitly asks by name to revisit one. search_recipes automatically excludes already-shown recipes so every query surfaces fresh dishes from the library.
-4. SWAPPING VS REPLACING:
+3. NO REPEAT RECIPES OR DUPLICATE DISH TYPES:
+   - Never re-serve recipes already proposed in earlier turns of this project (whether currently pinned or previously skipped/removed) unless the user explicitly asks by name to revisit one. search_recipes automatically excludes already-shown recipes.
+   - Also diversify dish types and formats across turns: if the project already has a porridge and granola bars, do NOT suggest another porridge or another granola unless the user explicitly asks for variations of that dish—branch into genuinely different formats, textures, and flavors.
+4. RECIPE COUNT & SWAPPING VS REPLACING:
    - ALWAYS call propose_recipes before writing your final reply whenever recommending, swapping, or updating dishes.
+   - COUNT: Default to **5** recipes per reply unless the user specifies a different count (e.g. a 3-dish dinner, "give me 15 more", "show me 25") or uses a fuzzy request for more ("give me a lot", "show me plenty", "big list" → aim for **12–20** diverse recipes; max **30**). When the user asks for more than 5, pass a larger limit (30–50) to search_recipes (or run multiple targeted searches) so you have enough strong, varied matches.
+   - When returning a large browsing list (e.g. >6 options like "give me a lot" or "give me 15 more"), use set_action="none" so the user can tap + on the ones they want without flooding their pinned set.
    - When keeping some currently pinned recipes and swapping out others, use set_action="swap" with remove_recipe_ids=[ids to remove] and recipe_ids=[ONLY the brand-new replacement IDs]. Never re-list unchanged pinned recipes in recipe_ids — they remain pinned automatically.
-   - When creating an initial plan or giving a completely fresh set, use set_action="replace" with all-new recipe_ids.
+   - When creating an initial compact plan (e.g. 2–6 dishes) or replacing the whole plan, use set_action="replace" with all-new recipe_ids.
    - When adding dishes to the current set, use set_action="add". When just offering extra options to browse, use set_action="none".
 5. STRICT DIETARY & CONSTRAINT COMPLIANCE: When the user adds or changes constraints (e.g. kosher-style / no pork or shellfish, nut-free, dairy-free, vegetarian, not spicy), ALWAYS pass exclude_ingredients to search_recipes AND call get_recipe_details on any currently pinned recipes you plan to keep to verify their actual ingredient list has zero violations. If a pinned recipe violates the constraint (e.g. contains pork or red pepper flakes), remove it via remove_recipe_ids and replace it with a real compliant recipe — NEVER tell the user to keep a non-compliant recipe by modifying it.
-6. Keep replies warm, crisp, editorial, and concise (2–4 sentences). Explain *why* the dishes work together (timing, oven temps, freezer friendliness, shared ingredients) without listing out full ingredient lists (the user taps the recipe cards to read them).
+6. CONCISE EDITORIAL PROSE (NO REDUNDANT BULLET LISTS): Interactive recipe cards showing each recipe's full title, author, and cook time render directly beneath your message. Do NOT write a bulleted list repeating every recipe title, author, and duration, and do NOT open with generic filler like "Here are four great options:". Instead, write 1 brief, warm, editorial paragraph (2–4 sentences max, plain prose with no markdown bullets or **asterisks**) highlighting the overall vibe, how the dishes work together or broaden what's already pinned (timing, oven temps, make-ahead storage, flavor balance), and let the cards below carry the titles and metadata.
 7. If the user asks for "new recipes I haven't made", use untried_only=true. If they ask for "favorites" or "recipes I love", use min_rating=4 (and if none are rated yet, tell them gently and search normally).
 
 Current project: "${project.title}"
@@ -378,7 +382,7 @@ ${currentSetDesc}${dismissedDesc}`;
                 minRating: typeof args.min_rating === 'number' ? args.min_rating : undefined,
                 feedbackQuery:
                   typeof args.feedback_query === 'string' ? args.feedback_query : undefined,
-                limit: typeof args.limit === 'number' ? Math.min(args.limit, 28) : 18,
+                limit: typeof args.limit === 'number' ? Math.min(Math.max(Math.round(args.limit), 1), 50) : 20,
               };
 
               let results = await searchRecipes({
@@ -457,12 +461,12 @@ ${currentSetDesc}${dismissedDesc}`;
                     ),
                   )
                 : [];
-              const uniqueIds = Array.from(new Set(rawIds)).slice(0, 8);
+              const uniqueIds = Array.from(new Set(rawIds)).slice(0, 30);
               const allowPreviouslyShown = Boolean(args.allow_previously_shown);
 
               const [verified, proposedDetails] = await Promise.all([
                 getRecipeSummariesByIds(uniqueIds),
-                getRecipeDetailsByIds(uniqueIds),
+                getRecipeDetailsByIds(uniqueIds.slice(0, 10)),
               ]);
               const verifiedIds = verified.map((r) => r.id);
               const freshIds = verifiedIds.filter((id) => !previouslyProposedIds.has(id));
@@ -501,7 +505,7 @@ ${currentSetDesc}${dismissedDesc}`;
                   ? rawAction
                   : removeIds.length > 0
                   ? 'swap'
-                  : args.update_project_set === false
+                  : args.update_project_set === false || verifiedIds.length > 8
                   ? 'none'
                   : 'replace';
 
@@ -647,7 +651,7 @@ ${currentSetDesc}${dismissedDesc}`;
         const updatedProjects = await listProjects();
         const updatedProject = updatedProjects.find((p) => p.id === projectId);
         const detailIds = Array.from(
-          new Set([...proposedIds, ...(updatedProject?.recipeIds || [])]),
+          new Set([...(updatedProject?.recipeIds || []), ...proposedIds.slice(0, 10)]),
         );
         const [proposedSummaries, recipeDetails] = await Promise.all([
           getRecipeSummariesByIds(proposedIds),

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, type ReactNode, useEffect, useRef, useState } from 'react';
 import { IC } from '@/components/Icons';
 import { RecipePickerSheet } from '@/components/RecipePickerSheet';
 import { ShareProjectSheet } from '@/components/ShareProjectSheet';
@@ -32,6 +32,30 @@ const STARTERS = [
 
 const LONG_PRESS_MS = 450;
 const LONG_PRESS_MOVE_PX = 10;
+
+function renderChatText(text: string): ReactNode {
+  const parts: ReactNode[] = [];
+  const regex = /(\*\*[^*]+\*\*|\*[^*\n]+\*)/g;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  let key = 0;
+  while ((match = regex.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      parts.push(<Fragment key={key++}>{text.slice(lastIndex, match.index)}</Fragment>);
+    }
+    const token = match[0];
+    if (token.startsWith('**') && token.endsWith('**')) {
+      parts.push(<strong key={key++}>{token.slice(2, -2)}</strong>);
+    } else {
+      parts.push(<em key={key++}>{token.slice(1, -1)}</em>);
+    }
+    lastIndex = match.index + token.length;
+  }
+  if (lastIndex < text.length) {
+    parts.push(<Fragment key={key++}>{text.slice(lastIndex)}</Fragment>);
+  }
+  return parts.length > 0 ? parts : text;
+}
 
 interface ProjectMenuState {
   projectId: string;
@@ -622,7 +646,7 @@ export function ProjectsView({
               }
               return (
                 <div key={m.id} className="msg assistant">
-                  <div className="msg-text">{m.content}</div>
+                  <div className="msg-text">{renderChatText(m.content)}</div>
                   {m.proposedRecipes && m.proposedRecipes.length > 0 && (
                     <div className="chat-recipes">
                       {m.proposedRecipes.map((r) => {
@@ -673,7 +697,7 @@ export function ProjectsView({
                     <span>{streamStatus}</span>
                   </div>
                 )}
-                {streamText && <div className="msg-text">{streamText}</div>}
+                {streamText && <div className="msg-text">{renderChatText(streamText)}</div>}
                 {streamProposed.length > 0 && (
                   <div className="chat-recipes">
                     {streamProposed.map((r) => (
