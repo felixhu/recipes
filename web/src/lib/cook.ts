@@ -176,10 +176,10 @@ async function generateAndCacheCookPayload(
   });
 
   const recipeContexts = details.map((d) => {
-    const flatSteps: { idx: number; text: string }[] = [];
+    const flatSteps: { idx: number; heading: string | null; text: string }[] = [];
     for (const sec of d.instructions) {
       for (const st of sec.steps) {
-        flatSteps.push({ idx: flatSteps.length, text: st });
+        flatSteps.push({ idx: flatSteps.length, heading: sec.heading || null, text: st });
       }
     }
     return {
@@ -190,7 +190,9 @@ async function generateAndCacheCookPayload(
       ingredients: d.ingredients
         .map((i) => i.canonicalName || i.rawText)
         .slice(0, 20),
-      steps: flatSteps.map((s) => `[${s.idx}] ${s.text}`),
+      steps: flatSteps.map((s) =>
+        s.heading ? `[${s.idx}] (${s.heading}) ${s.text}` : `[${s.idx}] ${s.text}`,
+      ),
     };
   });
 
@@ -215,6 +217,7 @@ Return ONLY valid JSON:
 
 Rules:
 - Interleave dishes intelligently: start long hands-off braises/simmers first, handle oven temperature conflicts (e.g. rest meat while cranking oven for roasted veg), and schedule quick finishing steps last.
+- If a recipe includes alternative cooking methods (e.g., "In an oven" vs "In an Instant Pot" or "Food processor" vs "Mortar"), pick ONE consistent method (defaulting to the primary/first method unless another fits the meal plan better) and omit steps from the unused alternative method.
 - "offset" is integer minutes from start (starting at 0, strictly non-decreasing).
 - "recipeId" MUST be one of the provided recipeIds, and "stepIdx" MUST be a valid 0-based index from that recipe's steps list.
 - "title" is a crisp 4–8 word action header.

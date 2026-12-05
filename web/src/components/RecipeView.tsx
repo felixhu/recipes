@@ -771,34 +771,46 @@ export function RecipeView({
           )}
         </div>
 
-        {viewInstructions.map((sec, sIdx) => (
-          <div key={sIdx}>
-            {sec.heading && <div className="step-heading">{sec.heading}</div>}
-            {sec.steps.map((st, localIdx) => {
-              const globalIdx = flatStepCursor++;
-              return (
-                <div
-                  key={`${sIdx}-${localIdx}`}
-                  id={`rstep-${activeRecipe.id}-${globalIdx}`}
-                  className={`step-block ${focusStepIdx === globalIdx ? 'is-focus' : ''}`}
-                >
-                  <div className="step-num">Step {globalIdx + 1}</div>
-                  <div className="step-text">
-                    {renderStepWithTimers(
-                      st,
-                      globalIdx,
-                      activeRecipe.id,
-                      viewStepTimers,
-                      timers,
-                      nowMs,
-                      onStartTimer,
-                    )}
-                  </div>
+        {(() => {
+          const hasHeadedSections =
+            viewInstructions.length > 1 && viewInstructions.some((s) => Boolean(s.heading));
+          return viewInstructions.map((sec, sIdx) => (
+            <div key={sIdx} className={hasHeadedSections ? 'step-section' : undefined}>
+              {sec.heading && (
+                <div className="step-heading">
+                  <span>{sec.heading}</span>
+                  <span className="step-heading-count">
+                    {sec.steps.length} {sec.steps.length === 1 ? 'step' : 'steps'}
+                  </span>
                 </div>
-              );
-            })}
-          </div>
-        ))}
+              )}
+              {sec.steps.map((st, localIdx) => {
+                const globalIdx = flatStepCursor++;
+                const displayStepNum = hasHeadedSections ? localIdx + 1 : globalIdx + 1;
+                return (
+                  <div
+                    key={`${sIdx}-${localIdx}`}
+                    id={`rstep-${activeRecipe.id}-${globalIdx}`}
+                    className={`step-block ${focusStepIdx === globalIdx ? 'is-focus' : ''}`}
+                  >
+                    <div className="step-num">Step {displayStepNum}</div>
+                    <div className="step-text">
+                      {renderStepWithTimers(
+                        st,
+                        globalIdx,
+                        activeRecipe.id,
+                        viewStepTimers,
+                        timers,
+                        nowMs,
+                        onStartTimer,
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ));
+        })()}
 
         {activeRecipe.sourceNotes.length > 0 && (
           <div style={{ marginTop: 22 }}>
