@@ -2,7 +2,13 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { IC } from '@/components/Icons';
-import type { ShoppingLineItem, ShoppingPayload } from '@/lib/types';
+import { ShoppingSettingsSheet } from '@/components/ShoppingSettingsSheet';
+import {
+  AGENT_LABELS,
+  buildAgentLaunchUrl,
+  buildInstacartPrompt,
+} from '@/lib/instacartPrompt';
+import type { ShoppingLineItem, ShoppingPayload, ShoppingSettings } from '@/lib/types';
 
 interface ShoppingViewProps {
   activeProjectId: string;
@@ -35,6 +41,14 @@ export function ShoppingView({
   const [hideChecked, setHideChecked] = useState(false);
   const [newItem, setNewItem] = useState('');
 
+  // Personal shopping settings (hidden in guest share view)
+  const [settings, setSettings] = useState<ShoppingSettings | null>(null);
+  const [instacartStatus, setInstacartStatus] = useState<{
+    configured: boolean;
+    env: 'production' | 'development';
+  }>({ configured: false, env: 'development' });
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
   const apiBase = shareToken
     ? `/api/share/${encodeURIComponent(shareToken)}/shopping`
     : '/api/shopping';
@@ -55,6 +69,20 @@ export function ShoppingView({
     }
   }, [activeProjectId, apiBase, shareToken]);
 
+  const loadSettings = useCallback(async () => {
+    if (shareToken) return;
+    try {
+      const res = await fetch('/api/shopping/settings', { cache: 'no-store' });
+      if (res.ok) {
+        const json = await res.json();
+        if (json.settings) setSettings(json.settings);
+        if (json.instacart) setInstacartStatus(json.instacart);
+      }
+    } catch {
+      // non-fatal
+    }
+  }, [shareToken]);
+
   useEffect(() => {
     setLoading(true);
     load();
@@ -66,6 +94,10 @@ export function ShoppingView({
       clearInterval(poll);
     };
   }, [load]);
+
+  useEffect(() => {
+    loadSettings();
+  }, [loadSettings]);
 
   async function toggleItem(item: ShoppingLineItem) {
     if (!data) return;
@@ -80,15 +112,34 @@ export function ShoppingView({
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(
         item.customId
-          ? {
-              action: 'toggle_custom',
-              projectId: data.projectId,
-              id: item.customId,
-              checked: nextChecked,
-            }
+          ? { action: 'toggle_custom', projectId: data.projectId, id: item.customId, checked: nextChecked }
           : { action: 'toggle', projectId: data.projectId, itemKey: item.key, checked: nextChecked },
       ),
     }).catch(() => load());
+  }
+
+  async function handleLaunchInstacart() {
+    if (!data || !settings) return;
+    const needed = data.items.filter((it) => !it.checked);
+    if (needed.length === 0) {
+      onToast('Nothing unchecked — uncheck items you want to order');
+      return;
+    }
+
+    const prompt = buildInstacartPrompt(data.projectTitle, needed, settings);
+    try {
+      await navigator.clipboard.writeText(prompt);
+    } catch {
+      // clipboard optional when URL prefills
+    }
+    const { url, prefilled } = buildAgentLaunchUrl(settings.agentHost, prompt);
+    window.open(url, '_blank', 'noopener,noreferrer');
+    const hostLabel = AGENT_LABELS[settings.agentHost];
+    onToast(
+      prefilled
+        ? `Opened ${hostLabel} · ${needed.length} items`
+        : `Prompt copied (${needed.length} items) — paste into ${hostLabel}`,
+    );
   }
 
   async function addCustomItem() {
@@ -181,9 +232,22 @@ export function ShoppingView({
       <div className="kicker">Shopping</div>
       <div className="head-bar">
         <h1 className="h1" style={{ marginBottom: 14 }}>{data.projectTitle}</h1>
-        <span className="mono muted" style={{ fontSize: 12, flex: 'none' }}>
-          {left} left
-        </span>
+        <div className="shop-head-right">
+          <span className="mono muted" style={{ fontSize: 12, flex: 'none' }}>
+            {left} left
+          </span>
+          {!shareToken && (
+            <button
+              type="button"
+              className="btn-small"
+              onClick={() => setSettingsOpen(true)}
+              title="Stores, organic & preferred brands"
+            >
+              {IC.settings}
+              <span>Settings</span>
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="controls-row">
@@ -203,13 +267,28 @@ export function ShoppingView({
             By recipe
           </button>
         </div>
-        <button
-          type="button"
-          className="link-btn"
-          onClick={() => setHideChecked((v) => !v)}
-        >
-          {hideChecked ? 'Show done' : 'Hide done'}
-        </button>
+
+        <div className="shop-controls-right">
+          <button
+            type="button"
+            className="link-btn"
+            onClick={() => setHideChecked((v) => !v)}
+          >
+            {hideChecked ? 'Show done' : 'Hide done'}
+          </button>
+
+          {!shareToken && all.length > 0 && (
+            <button
+              type="button"
+              className="btn-small primary"
+              disabled={!settings || left === 0}
+              onClick={handleLaunchInstacart}
+              title={`Open ${settings ? AGENT_LABELS[settings.agentHost] : 'ChatGPT'} with ${left} unchecked items`}
+            >
+              Instacart {IC.external}
+            </button>
+          )}
+        </div>
       </div>
 
       {all.length === 0 ? (
@@ -261,6 +340,9 @@ export function ShoppingView({
                               <span className="shop-qty">{item.displayQty}</span>
                             )}
                             {item.name}
+                            {item.detail && (
+                              <span className="shop-detail"> · {item.detail}</span>
+                            )}
                           </>
                         )}
                         {item.isStaple && <span className="staple-pill">Staple</span>}
@@ -311,6 +393,16 @@ export function ShoppingView({
           </button>
         )}
       </div>
+
+      {settingsOpen && settings && (
+        <ShoppingSettingsSheet
+          initialSettings={settings}
+          instacartStatus={instacartStatus}
+          onSaved={(updated) => setSettings(updated)}
+          onClose={() => setSettingsOpen(false)}
+          onToast={onToast}
+        />
+      )}
     </div>
   );
 }

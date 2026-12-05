@@ -3,6 +3,7 @@ from dataclasses import dataclass
 import json
 from pathlib import Path
 import re
+import unicodedata
 
 UNICODE_FRACTIONS = {
     "¼": 0.25, "½": 0.5, "¾": 0.75,
@@ -100,11 +101,11 @@ LEADING_ADJECTIVES = {
     "fresh-grated", "freshly-squeezed", "fresh-squeezed", "deveined", "cored", "stemmed",
     "hulled", "shelled", "deseeded", "sifted", "crumbled", "torn", "snipped", "bruised",
     "smashed", "mashed", "whipped", "stiff", "soft", "firm", "full-fat", "full-bodied",
-    "fruity", "imported", "artisan", "homemade", "store-bought",
+    "fruity", "imported", "artisan", "homemade", "store-bought", "crisp", "crispy", "stale", "day-old",
     "a", "an", "the", "of", "some", "few", "couple", "several",
 }
 
-# Single-word adjectives/modifiers that must NEVER stand alone as an ingredient after an " or " split
+# Single-word adjectives/modifiers that must NEVER stand alone as an ingredient after a comma or " or " split
 OR_MODIFIER_WORDS = LEADING_ADJECTIVES | {
     "red", "green", "yellow", "white", "black", "brown", "purple", "orange", "pink", "dark", "light",
     "golden", "sweet", "tart", "sour", "bitter", "spicy", "hot", "mild", "sharp", "aged", "young",
@@ -112,7 +113,33 @@ OR_MODIFIER_WORDS = LEADING_ADJECTIVES | {
     "dried", "frozen", "canned", "tinned", "bottled", "jarred", "smoked",
     "butternut", "acorn", "kabocha", "delicata", "hubbard",
     "lamb", "beef", "chicken", "pork", "veal", "duck", "turkey", "vegetable", "fish", "mushroom",
+    "poultry", "meat", "canola", "olive", "sunflower",
+    "double", "single", "heavy", "whipping", "unsweetened", "sweetened",
+    "crisp", "crispy", "stale", "well-toasted", "day-old",
+    "grilled", "broiled", "baked", "fried", "braised", "steamed", "boiled",
+    "french", "italian", "japanese", "greek", "spanish", "mexican", "chinese", "thai", "indian",
+    "pinto", "navy", "kidney", "cannellini", "other", "another", "any", "similar",
 }
+
+# Modifiers where the right side of "A or B" is preferred wholesale (e.g. "double or whipping cream", "stale or well-toasted rye bread")
+OR_DROP_LEFT_WORDS = LEADING_ADJECTIVES | {
+    "double", "single", "stale", "well-toasted", "unsweetened", "sweetened",
+    "crisp", "crispy", "grilled", "broiled", "dried", "frozen",
+}
+
+# Leading approximation words before a numeric quantity ("about 1 tbsp", "scant 1/2 cup", "a heaped 1/4 tsp")
+LEADING_APPROX_RE = re.compile(
+    r"^(?:(?:a|an)\s+)?(?:about|approx\.?|approximately|around|roughly|scant|heaped|heaping|generous|rounded|level|just|only)\s+(?=(?:\d|[¼½¾⅓⅔⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞]))",
+    re.IGNORECASE,
+)
+
+# Duplicate metric/US conversion directly after parsed qty+unit ("/ 12 oz", "–11 oz / 8 - 10 oz", "/ quarts")
+DUAL_MEASURE_RE = re.compile(
+    r"^(?:[-–—/]\s*(?:(?:(?:\d+\s+)?\d+/\d+|\d+(?:\.\d+)?|[¼½¾⅓⅔⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞]|\d+\s*[¼½¾⅓⅔⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞])"
+    r"(?:\s*(?:[-–—]|to)\s*(?:(?:\d+\s+)?\d+/\d+|\d+(?:\.\d+)?|[¼½¾⅓⅔⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞]))?\s*[-]?\s*)?"
+    r"(?:oz|ounces?|lbs?|pounds?|g|gm|gms|grams?|kg|ml|l|cups?|tbsp|tsp|quarts?|pints?)\.?\s*)+",
+    re.IGNORECASE,
+)
 
 FRESH_HERBS = {
     "basil", "thai basil", "parsley", "flat-leaf parsley", "italian parsley", "curly parsley",
@@ -173,18 +200,26 @@ ALIASES = {
     "plain white flour": "all-purpose flour",
     "all purpose flour": "all-purpose flour",
     "white flour": "all-purpose flour",
+    "flour": "all-purpose flour",
     "self raising flour": "self-rising flour",
     "self-raising flour": "self-rising flour",
     "strong white bread flour": "bread flour",
     "strong bread flour": "bread flour",
     "whole-wheat flour": "whole wheat flour",
     "wholemeal flour": "whole wheat flour",
+    "cream": "heavy cream",
+    "whipped cream": "whipped cream",
     "double cream": "heavy cream",
     "whipping cream": "heavy cream",
     "heavy whipping cream": "heavy cream",
     "thickened cream": "heavy cream",
     "thickened cream heavy cream": "heavy cream",
     "single cream": "light cream",
+    "hot sauce": "hot sauce",
+    "hot sauces": "hot sauce",
+    "hot paprika": "hot paprika",
+    "poultry stock": "chicken broth",
+    "meat stock": "beef broth",
     "prawn": "shrimp",
     "prawns": "shrimp",
     "king prawn": "shrimp",
@@ -563,8 +598,13 @@ def _singularize(name: str) -> str:
     return name
 
 
+def _fold_diacritics(text: str) -> str:
+    """Fold Latin diacritics (e.g. aïoli -> aioli, crème fraîche -> creme fraiche) to ASCII."""
+    return unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
+
+
 def _resolve_or_clause(s: str) -> str:
-    """Resolve 'X or Y' without leaving dangling adjectives like 'coarse', 'red', 'butternut'."""
+    """Resolve 'X or Y' without leaving dangling adjectives like 'coarse', 'red', 'butternut', 'double'."""
     if " or " not in s:
         return s
     left, right = s.split(" or ", 1)
@@ -583,19 +623,34 @@ def _resolve_or_clause(s: str) -> str:
             break
     right_words = right_clean.split()
 
-    # If left is purely generic leading adjectives (e.g. "large or 2 medium peaches",
-    # "fresh or frozen cherries", "coarse or kosher salt"), prefer right
-    if all(w in LEADING_ADJECTIVES for w in left_words):
+    # If left is purely generic leading/style adjectives (e.g. "large or 2 medium peaches",
+    # "fresh or frozen cherries", "coarse or kosher salt", "double or whipping cream"), prefer right
+    if all(w in OR_DROP_LEFT_WORDS for w in left_words):
         return right_clean or left
 
     # If left consists solely of modifiers/varieties (e.g. "butternut or another sturdy winter squash",
-    # "fine sea or table salt", "coarse kosher or pickling salt", "small white or yellow onion",
-    # "red or green pepper", "lamb or beef stock"), attach the trailing head noun from right.
+    # "white or red wine vinegar", "white or green cardamom pods", "French or Italian garlic sausage",
+    # "poultry or meat stock", "vegetable or canola oil", "Japanese or other small eggplant"),
+    # attach the trailing noun phrase from right.
     if all(w in OR_MODIFIER_WORDS for w in left_words) and len(right_words) >= 2:
-        head = right_words[-1]
-        if head not in LEADING_ADJECTIVES and head not in UNITS and len(head) >= 3:
-            kept_left = [w for w in left_words if w not in LEADING_ADJECTIVES] or left_words[-1:]
-            return f"{' '.join(kept_left)} {head}"
+        last_two = " ".join(right_words[-2:])
+        if (
+            right_words[-1] in UNITS
+            or last_two in (
+                "wine vinegar", "bell pepper", "bell peppers", "garlic sausage",
+                "rye bread", "olive oil", "chile pepper", "chili pepper", "cardamom pod",
+                "cardamom pods", "chili peppers", "chile peppers",
+            )
+        ):
+            head_phrase = last_two
+        else:
+            head_phrase = right_words[-1]
+        if head_phrase and head_phrase not in LEADING_ADJECTIVES and len(head_phrase) >= 3:
+            kept_left = [w for w in left_words if w not in OR_DROP_LEFT_WORDS] or left_words[-1:]
+            first_head = head_phrase.split()[0]
+            if kept_left[-1] == first_head:
+                return head_phrase
+            return f"{' '.join(kept_left)} {head_phrase}"
 
     return left
 
@@ -648,7 +703,7 @@ def _strip_post_noun_unit(name: str, existing_unit: str | None) -> tuple[str, st
 
 
 def canonicalize_name(text: str, *, _return_post_unit: bool = False):
-    s = text.lower().strip()
+    s = _fold_diacritics(text.lower().strip())
     s = _strip_parens(s)
     s = TRAILING_PHRASE_RE.sub("", s)
     s = INFORMAL_PREFIX_RE.sub("", s)
@@ -730,9 +785,9 @@ def _split_main_and_prep(rest: str) -> tuple[str, str | None]:
     main_parts = [segments[0].strip()]
     idx = 1
     while idx < len(segments):
-        cur_words = re.sub(r"[^a-z0-9\s'-]", " ", " ".join(main_parts).lower()).split()
-        # Keep merging while main_parts has no actual noun (only leading adjectives/modifiers)
-        if not cur_words or all(w in LEADING_ADJECTIVES or w in UNITS for w in cur_words):
+        cur_words = re.sub(r"[^a-z0-9\s'-]", " ", _fold_diacritics(" ".join(main_parts).lower())).split()
+        # Keep merging while main_parts has no actual noun (only modifiers/adjectives/colors/units)
+        if not cur_words or all(w in OR_MODIFIER_WORDS or w in UNITS for w in cur_words):
             main_parts.append(segments[idx].strip())
             idx += 1
         else:
@@ -776,6 +831,9 @@ def parse_ingredient(raw: str) -> ParsedIngredient:
     if m_citrus:
         citrus_prep = m_citrus.group(0).strip()
         work_noparen = work_noparen[m_citrus.end():].strip()
+
+    # Strip leading approximation words before a numeric quantity ("about 1 tbsp", "scant 1/2 cup")
+    work_noparen = LEADING_APPROX_RE.sub("", work_noparen).strip()
 
     # Strip leading informal phrases when there is no numeric quantity at start
     if not QTY_RE.match(work_noparen):
@@ -830,6 +888,10 @@ def parse_ingredient(raw: str) -> ParsedIngredient:
             if unit and tokens and tokens[0].lower() == "of":
                 tokens = tokens[1:]
         work_noparen = " ".join(tokens).strip()
+
+    # Strip duplicate slash/range alternative units right after parsed qty+unit ("/ 12 oz", "–11 oz / 8 - 10 oz")
+    if qty is not None and unit is not None:
+        work_noparen = DUAL_MEASURE_RE.sub("", work_noparen).strip()
 
     # Check compound second quantity ("1 tbsp plus 1 tsp finely chopped ginger")
     if qty is not None and unit is not None:

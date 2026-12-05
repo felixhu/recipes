@@ -141,12 +141,14 @@ export interface ShoppingLineItem {
   key: string;
   displayQty: string;
   name: string;
+  detail?: string;
+  isGeneric?: boolean;
   aisle: string;
   isStaple: boolean;
   preferredBrand: string | null;
   checked: boolean;
   customId?: string;
-  sources: { recipeId: number; recipeShort: string; rawText: string }[];
+  sources: { recipeId: number; recipeTitle?: string; recipeShort: string; rawText: string }[];
 }
 
 export interface ShoppingPayload {
@@ -196,3 +198,60 @@ export interface KitchenTimer {
   status: 'running' | 'paused' | 'done';
 }
 
+export interface VettedStore {
+  id: string;
+  name: string;
+  retailerKey?: string;
+  onInstacart: boolean;
+  distance: 'local' | 'far';
+  priceTier: 'value' | 'mid' | 'premium';
+  specialty: string;
+}
+
+export interface BrandPreference {
+  id: string;
+  category: string;
+  brands: string[];
+  notes?: string;
+}
+
+export interface ShoppingSettings {
+  postalCode: string;
+  countryCode: 'US' | 'CA';
+  agentHost: 'chatgpt' | 'claude' | 'gemini';
+  preferOrganic: boolean;
+  organicNotes: string;
+  splitPolicy: 'minimize_fees' | 'best_store';
+  allowNonInstacartBucket: boolean;
+  stores: VettedStore[];
+  brandPreferences: BrandPreference[];
+}
+
+export interface PlannedCartItem {
+  key: string;
+  name: string;
+  displayQty: string;
+  quantity: number | null;
+  unit: string | null;
+  aisle: string;
+  organic: boolean;
+  brands: string[];
+  note?: string;
+}
+
+export interface PlannedCart {
+  storeId: string;
+  storeName: string;
+  retailerKey?: string;
+  onInstacart: boolean;
+  distance: 'local' | 'far';
+  priceTier: 'value' | 'mid' | 'premium';
+  rationale: string;
+  items: PlannedCartItem[];
+}
+
+export interface CartPlanResponse {
+  summary: string;
+  carts: PlannedCart[];
+  fallback?: boolean;
+}
