@@ -476,7 +476,18 @@ export function ProjectsView({
 
   const listPane = (
     <>
-      <h1 className="h1">Projects</h1>
+      <div className="proj-list-head">
+        <h1 className="h1">Projects</h1>
+        <button
+          type="button"
+          className="proj-new-btn"
+          onClick={onCreateProject}
+          aria-label="New project"
+          title="New project"
+        >
+          {IC.plus}
+        </button>
+      </div>
 
       {orderedProjects.length > 0 && (
         <div className="proj-list">
@@ -485,14 +496,6 @@ export function ProjectsView({
           )}
         </div>
       )}
-
-      <button
-        type="button"
-        className="dashed-btn"
-        onClick={onCreateProject}
-      >
-        + New project
-      </button>
 
       {onLogout && (
         <div className="mobile-only mobile-signout-row">

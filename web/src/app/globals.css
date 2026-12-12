@@ -256,7 +256,6 @@ summary:focus-visible {
   padding: 24px 18px 36px;
   background: var(--paper-list);
 }
-.split-left .dashed-btn { margin-top: 16px; }
 .split-right {
   flex: 1;
   min-width: 0;
@@ -585,6 +584,34 @@ summary:focus-visible {
 /* ==========================================================================
    Projects List & Chat Session
    ========================================================================== */
+.proj-list-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.proj-list-head .h1 { margin-bottom: 0; }
+.proj-new-btn {
+  cursor: pointer;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--rule-strong);
+  background: var(--paper);
+  color: var(--ink-soft);
+  display: grid;
+  place-items: center;
+  flex: none;
+  transition: background .14s ease, border-color .14s ease, color .14s ease, transform .12s var(--ease-soft);
+}
+.proj-new-btn svg { width: 16px; height: 16px; }
+.proj-new-btn:hover {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent-text);
+}
+.proj-new-btn:active { transform: scale(.93); }
 .proj-list { display: flex; flex-direction: column; gap: 10px; }
 .proj-row-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .proj-dishes { font-size: 13px; color: var(--ink-soft); margin-top: 6px; line-height: 1.45; }
