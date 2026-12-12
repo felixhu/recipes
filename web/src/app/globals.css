@@ -40,9 +40,9 @@
   --radius-pill: 999px;
 
   /* Typography */
-  --font-display: var(--font-serif), "Newsreader", Georgia, serif;
-  --font-body: var(--font-sans), "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-mono: var(--font-code), "JetBrains Mono", ui-monospace, Menlo, monospace;
+  --font-display: "Newsreader", Georgia, serif;
+  --font-body: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
 
   --ease-soft: cubic-bezier(.22, 1, .36, 1);
   --safe-top: env(safe-area-inset-top, 0px);
