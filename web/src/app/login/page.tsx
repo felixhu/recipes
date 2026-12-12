@@ -40,10 +40,13 @@ function LoginForm() {
   return (
     <div className="login-wrap">
       <form className="login-card" onSubmit={onSubmit}>
-        <div className="kicker">Kitchen</div>
-        <h1 className="h1" style={{ marginBottom: 8 }}>Household sign in</h1>
-        <p style={{ fontSize: 14, color: 'var(--ink-soft)', lineHeight: 1.5 }}>
-          Enter your household passphrase to access the private recipe archive, meal planner, and cooking timesheets.
+        <div className="login-brand">
+          <span className="sidebar-mark" aria-hidden="true">K</span>
+          <span className="sidebar-title">Kitchen</span>
+        </div>
+        <h1 className="h1 login-title">Sign in</h1>
+        <p className="login-lead">
+          Enter your household passphrase to open your recipes and cooking plans.
         </p>
 
         <input

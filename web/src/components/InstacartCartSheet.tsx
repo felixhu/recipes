@@ -323,12 +323,11 @@ export function InstacartCartSheet({
 
         <div className="sheet-body">
           {/* Primary Launch CTA */}
-          <div className="cart-card" style={{ marginBottom: 16 }}>
-            <div className="pref-field" style={{ marginBottom: 12 }}>
+          <div className="cart-card cart-config-card">
+            <div className="pref-field">
               <span className="pref-label">Store choice</span>
               <select
-                className="pref-input"
-                style={{ padding: '7px 10px', fontSize: 13.5 }}
+                className="pref-input pref-select"
                 value={pinnedStoreId}
                 onChange={(e) => setPinnedStoreId(e.target.value)}
               >
@@ -345,9 +344,9 @@ export function InstacartCartSheet({
             </div>
 
             {pinnedStoreId === 'auto' && (
-              <div className="pref-field" style={{ marginBottom: 12 }}>
+              <div className="pref-field">
                 <span className="pref-label">Cart splitting</span>
-                <div className="seg" style={{ alignSelf: 'flex-start' }}>
+                <div className="seg">
                   <button
                     type="button"
                     className={splitPolicy === 'minimize_fees' ? 'is-on' : ''}
@@ -366,11 +365,10 @@ export function InstacartCartSheet({
               </div>
             )}
 
-            <div className="cart-card-actions" style={{ marginTop: 4, paddingTop: 10 }}>
+            <div className="cart-card-actions">
               <button
                 type="button"
                 className="btn-small primary"
-                style={{ padding: '8px 13px', fontSize: 11.5 }}
                 disabled={items.length === 0}
                 onClick={handleLaunch}
               >
@@ -395,8 +393,7 @@ export function InstacartCartSheet({
               </button>
               <button
                 type="button"
-                className="link-btn"
-                style={{ fontSize: 10.5, marginLeft: 'auto' }}
+                className="link-btn cart-preview-toggle"
                 onClick={() => setShowPreview((v) => !v)}
               >
                 {showPreview ? 'Hide prompt' : 'Preview prompt'}
@@ -405,23 +402,21 @@ export function InstacartCartSheet({
 
             {showPreview && (
               <div className="handoff-box">
-                <pre className="handoff-pre" style={{ marginTop: 0, maxHeight: 240 }}>
-                  {prompt}
-                </pre>
+                <pre className="handoff-pre">{prompt}</pre>
               </div>
             )}
           </div>
 
           {/* Per-item Organic & Brand review */}
-          <div className="section-label" style={{ marginTop: 6 }}>
-            Items ({items.length}) · tap to adjust organic or brand
+          <div className="section-label">
+            Items ({items.length})
           </div>
 
           {items.length === 0 ? (
             <div className="empty-msg">No items left in this order.</div>
           ) : (
-            <div className="cart-card" style={{ boxShadow: 'none' }}>
-              <div className="cart-items-list" style={{ marginTop: 0, borderTop: 'none' }}>
+            <div className="cart-card cart-items-card">
+              <div className="cart-items-list">
                 {items.map((item) => (
                   <div key={item.key} className="cart-item-row">
                     <div className="cart-item-top">
@@ -437,11 +432,10 @@ export function InstacartCartSheet({
                       <button
                         type="button"
                         className="icon-x"
-                        style={{ padding: '2px 4px', fontSize: 15 }}
                         onClick={() => removeItem(item.key)}
                         aria-label={`Remove ${item.name}`}
                       >
-                        ×
+                        {IC.close}
                       </button>
                     </div>
 
@@ -472,7 +466,7 @@ export function InstacartCartSheet({
                             }
                             aria-label={`Remove brand ${brand}`}
                           >
-                            ×
+                            {IC.close}
                           </button>
                         </span>
                       ))}
@@ -517,7 +511,7 @@ export function InstacartCartSheet({
 
           {/* Included vetted stores footer */}
           {pinnedStoreId === 'auto' && (
-            <div className="pref-hint" style={{ marginTop: 14 }}>
+            <div className="card-meta" style={{ marginTop: 14 }}>
               Sending <strong>{instacartStores.length} vetted stores</strong> in{' '}
               <span className="mono">{settings.postalCode}</span>:{' '}
               {instacartStores.map((s) => s.name).join(', ')}.

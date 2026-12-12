@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { IC } from '@/components/Icons';
 import type { BrandPreference, ShoppingSettings, VettedStore } from '@/lib/types';
 
@@ -39,6 +39,9 @@ export function ShoppingSettingsSheet({
 
   // Add-store form
   const [showAddStore, setShowAddStore] = useState(false);
+  const [showAddBrandRule, setShowAddBrandRule] = useState(false);
+  const [editingBrandRuleId, setEditingBrandRuleId] = useState<string | null>(null);
+  const [editingStoreId, setEditingStoreId] = useState<string | null>(null);
   const [newStoreName, setNewStoreName] = useState('');
   const [newStoreDistance, setNewStoreDistance] = useState<'local' | 'far'>('local');
   const [newStorePrice, setNewStorePrice] = useState<'value' | 'mid' | 'premium'>('mid');
@@ -187,18 +190,29 @@ export function ShoppingSettingsSheet({
     setShowAddStore(false);
   }
 
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (editingBrandRuleId) {
+        e.preventDefault();
+        setEditingBrandRuleId(null);
+        return;
+      }
+      onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose, editingBrandRuleId]);
+
   return (
     <div className="sheet-root">
       <div className="sheet-dim" onClick={onClose} />
-      <div className="sheet as-drawer">
+      <div className="sheet as-drawer" role="dialog" aria-modal="true" aria-label="Shopping settings">
         <div className="sheet-grip" onClick={onClose}>
           <div />
         </div>
         <div className="sheet-head">
-          <div>
-            <div className="kicker">Shopping Preferences</div>
-            <div className="h2">Stores, Organic &amp; Brands</div>
-          </div>
+          <div className="h2">Shopping settings</div>
           <div className="sheet-head-actions">
             <button
               type="button"
@@ -216,24 +230,16 @@ export function ShoppingSettingsSheet({
 
         <div className="sheet-body">
           {/* 1. Location & Instacart connection status */}
-          <div className="pref-section" style={{ marginTop: 0 }}>
+          <div className="pref-section">
             <div className="pref-section-head">
-              <span className="section-label" style={{ margin: 0 }}>
-                Delivery Location
-              </span>
-              <span
-                className={`instacart-status-pill ${
-                  instacartStatus.configured ? 'is-live' : ''
-                }`}
-              >
-                {instacartStatus.configured
-                  ? `Instacart IDP · ${instacartStatus.env}`
-                  : 'Agent handoff mode'}
-              </span>
+              <span className="section-label">Delivery Location</span>
+              {instacartStatus.configured && (
+                <span className="instacart-status-pill is-live">Connected</span>
+              )}
             </div>
 
             <div className="pref-zip-row">
-              <label className="pref-field" style={{ maxWidth: 140 }}>
+              <label className="pref-field pref-zip-field">
                 <span className="pref-label">ZIP code</span>
                 <input
                   className="pref-input mono"
@@ -248,21 +254,20 @@ export function ShoppingSettingsSheet({
               {instacartStatus.configured && (
                 <button
                   type="button"
-                  className="btn-small"
-                  style={{ alignSelf: 'flex-end', height: 38 }}
+                  className="btn-small lg"
                   onClick={handleSyncRetailers}
                   disabled={syncing}
                 >
                   {IC.refresh}
-                  {syncing ? 'Syncing…' : `Verify ${draft.postalCode} on Instacart`}
+                  {syncing ? 'Syncing…' : `Verify ${draft.postalCode}`}
                 </button>
               )}
             </div>
 
             {!instacartStatus.configured && (
-              <div className="pref-field" style={{ marginTop: 12 }}>
-                <span className="pref-label">Instacart cart launcher</span>
-                <div className="seg" style={{ alignSelf: 'flex-start' }}>
+              <div className="pref-field pref-field--spaced">
+                <span className="pref-label">Instacart launcher</span>
+                <div className="seg">
                   <button
                     type="button"
                     className={draft.agentHost === 'chatgpt' ? 'is-on' : ''}
@@ -285,52 +290,50 @@ export function ShoppingSettingsSheet({
                     Gemini
                   </button>
                 </div>
-                <p className="pref-hint" style={{ marginTop: 6 }}>
-                  Opens pre-filled with your store, ZIP, organic &amp; brand rules so the official
-                  Instacart connector checks live prices and fills your real cart ready to check
-                  out.
-                </p>
               </div>
             )}
           </div>
 
           {/* 2. Organic & Splitting Rules */}
           <div className="pref-section">
-            <div className="section-label" style={{ marginTop: 0 }}>
-              Quality &amp; Cart Rules
-            </div>
+            <div className="section-label">Quality &amp; Cart Rules</div>
 
-            <label className="pref-toggle-row">
-              <div>
-                <div className="pref-toggle-title">Organic generally</div>
-                <div className="pref-toggle-sub">
-                  Default produce, dairy, eggs, meats &amp; pantry items to organic
-                </div>
-              </div>
-              <input
-                type="checkbox"
-                checked={draft.preferOrganic}
-                onChange={(e) =>
-                  setDraft((prev) => ({ ...prev, preferOrganic: e.target.checked }))
-                }
-              />
-            </label>
+            <div
+              className="pref-toggle-row"
+              onClick={() =>
+                setDraft((prev) => ({ ...prev, preferOrganic: !prev.preferOrganic }))
+              }
+            >
+              <div className="pref-toggle-title">Prefer organic</div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={draft.preferOrganic}
+                aria-label="Prefer organic"
+                className={`pref-switch ${draft.preferOrganic ? 'is-on' : ''}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setDraft((prev) => ({ ...prev, preferOrganic: !prev.preferOrganic }));
+                }}
+              >
+                <span className="pref-switch-thumb" />
+              </button>
+            </div>
 
             {draft.preferOrganic && (
               <input
-                className="pref-input"
-                style={{ marginTop: 8 }}
+                className="pref-input pref-specialty-input"
                 value={draft.organicNotes}
                 onChange={(e) =>
                   setDraft((prev) => ({ ...prev, organicNotes: e.target.value }))
                 }
-                placeholder="Organic guidance (e.g. organic produce, dairy, pasture-raised eggs)"
+                placeholder="Organic guidance (e.g. organic produce, pasture-raised eggs)"
               />
             )}
 
-            <div className="pref-field" style={{ marginTop: 14 }}>
-              <span className="pref-label">Multi-store cart splitting</span>
-              <div className="seg" style={{ alignSelf: 'flex-start' }}>
+            <div className="pref-field pref-field--spaced">
+              <span className="pref-label">Cart splitting</span>
+              <div className="seg">
                 <button
                   type="button"
                   className={draft.splitPolicy === 'minimize_fees' ? 'is-on' : ''}
@@ -338,7 +341,7 @@ export function ShoppingSettingsSheet({
                     setDraft((prev) => ({ ...prev, splitPolicy: 'minimize_fees' }))
                   }
                 >
-                  Minimize fees (1 store)
+                  Minimize fees
                 </button>
                 <button
                   type="button"
@@ -352,31 +355,83 @@ export function ShoppingSettingsSheet({
               </div>
             </div>
 
-            <label className="pref-toggle-row" style={{ marginTop: 12 }}>
-              <div>
-                <div className="pref-toggle-title">Include non-Instacart stops</div>
-                <div className="pref-toggle-sub">
-                  Allow planner to route rare items to in-person stores (e.g. Berkeley Bowl, Rainbow)
-                </div>
-              </div>
-              <input
-                type="checkbox"
-                checked={draft.allowNonInstacartBucket}
-                onChange={(e) =>
+            <div
+              className="pref-toggle-row pref-field--spaced"
+              onClick={() =>
+                setDraft((prev) => ({
+                  ...prev,
+                  allowNonInstacartBucket: !prev.allowNonInstacartBucket,
+                }))
+              }
+            >
+              <div className="pref-toggle-title">Include in-person stops</div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={draft.allowNonInstacartBucket}
+                aria-label="Include in-person stops"
+                className={`pref-switch ${draft.allowNonInstacartBucket ? 'is-on' : ''}`}
+                onClick={(e) => {
+                  e.stopPropagation();
                   setDraft((prev) => ({
                     ...prev,
-                    allowNonInstacartBucket: e.target.checked,
-                  }))
-                }
-              />
-            </label>
+                    allowNonInstacartBucket: !prev.allowNonInstacartBucket,
+                  }));
+                }}
+              >
+                <span className="pref-switch-thumb" />
+              </button>
+            </div>
           </div>
 
           {/* 3. Preferred Brands */}
           <div className="pref-section">
-            <div className="section-label" style={{ marginTop: 0 }}>
-              Preferred Brands
+            <div className="pref-section-head">
+              <span className="section-label">Preferred Brands</span>
+              <button
+                type="button"
+                className="link-btn"
+                onClick={() => setShowAddBrandRule((v) => !v)}
+              >
+                {showAddBrandRule ? 'Cancel' : '+ Add rule'}
+              </button>
             </div>
+
+            {showAddBrandRule && (
+              <div className="pref-add-box">
+                <div className="pref-add-grid">
+                  <input
+                    className="pref-input-sm"
+                    placeholder="Category (e.g. Canned Tomatoes, Olive Oil)"
+                    value={newCategory}
+                    onChange={(e) => setNewCategory(e.target.value)}
+                  />
+                  <input
+                    className="pref-input-sm"
+                    placeholder="Brands, comma-separated"
+                    value={newBrandsText}
+                    onChange={(e) => setNewBrandsText(e.target.value)}
+                  />
+                  <input
+                    className="pref-input-sm"
+                    placeholder="Optional note"
+                    value={newBrandNotes}
+                    onChange={(e) => setNewBrandNotes(e.target.value)}
+                  />
+                </div>
+                <button
+                  type="button"
+                  className="btn-small primary pref-add-box-submit"
+                  disabled={!newCategory.trim() || !newBrandsText.trim()}
+                  onClick={() => {
+                    addBrandCategory();
+                    setShowAddBrandRule(false);
+                  }}
+                >
+                  Add rule
+                </button>
+              </div>
+            )}
 
             <div className="pref-card-list">
               {draft.brandPreferences.map((bp) => (
@@ -389,7 +444,7 @@ export function ShoppingSettingsSheet({
                       onClick={() => removeBrandRule(bp.id)}
                       aria-label={`Remove ${bp.category}`}
                     >
-                      ×
+                      {IC.close}
                     </button>
                   </div>
                   {bp.notes && <div className="pref-card-sub">{bp.notes}</div>}
@@ -402,82 +457,64 @@ export function ShoppingSettingsSheet({
                           onClick={() => removeBrandFromRule(bp.id, brand)}
                           aria-label={`Remove ${brand}`}
                         >
-                          ×
+                          {IC.close}
                         </button>
                       </span>
                     ))}
-                  </div>
-                  <div className="pref-inline-add">
-                    <input
-                      className="pref-input-sm"
-                      placeholder="+ Add brand…"
-                      value={brandInputs[bp.id] || ''}
-                      onChange={(e) =>
-                        setBrandInputs((prev) => ({ ...prev, [bp.id]: e.target.value }))
+                    <button
+                      type="button"
+                      className="brand-add-chip"
+                      onClick={() =>
+                        setEditingBrandRuleId((cur) => (cur === bp.id ? null : bp.id))
                       }
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          addBrandToRule(bp.id);
+                    >
+                      + Brand
+                    </button>
+                  </div>
+                  {editingBrandRuleId === bp.id && (
+                    <div className="pref-inline-add">
+                      <input
+                        className="pref-input-sm"
+                        placeholder="Brand name…"
+                        autoFocus
+                        value={brandInputs[bp.id] || ''}
+                        onChange={(e) =>
+                          setBrandInputs((prev) => ({ ...prev, [bp.id]: e.target.value }))
                         }
-                      }}
-                    />
-                    {(brandInputs[bp.id] || '').trim() && (
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            addBrandToRule(bp.id);
+                            setEditingBrandRuleId(null);
+                          } else if (e.key === 'Escape') {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            setEditingBrandRuleId(null);
+                          }
+                        }}
+                      />
                       <button
                         type="button"
                         className="btn-small"
-                        onClick={() => addBrandToRule(bp.id)}
+                        disabled={!(brandInputs[bp.id] || '').trim()}
+                        onClick={() => {
+                          addBrandToRule(bp.id);
+                          setEditingBrandRuleId(null);
+                        }}
                       >
                         Add
                       </button>
-                    )}
-                  </div>
+                    </div>
+                  )}
                 </div>
               ))}
-            </div>
-
-            <div className="pref-add-box">
-              <div className="pref-label" style={{ marginBottom: 6 }}>
-                Add category preference
-              </div>
-              <div className="pref-add-grid">
-                <input
-                  className="pref-input-sm"
-                  placeholder="Category or item (e.g. Canned Tomatoes, Olive Oil)"
-                  value={newCategory}
-                  onChange={(e) => setNewCategory(e.target.value)}
-                />
-                <input
-                  className="pref-input-sm"
-                  placeholder="Brands, comma-separated (e.g. Bianco DiNapoli, Mutti)"
-                  value={newBrandsText}
-                  onChange={(e) => setNewBrandsText(e.target.value)}
-                />
-                <input
-                  className="pref-input-sm"
-                  placeholder="Optional note (e.g. whole peeled only)"
-                  value={newBrandNotes}
-                  onChange={(e) => setNewBrandNotes(e.target.value)}
-                />
-              </div>
-              <button
-                type="button"
-                className="btn-small"
-                style={{ marginTop: 8 }}
-                disabled={!newCategory.trim() || !newBrandsText.trim()}
-                onClick={addBrandCategory}
-              >
-                {IC.plus} Add brand rule
-              </button>
             </div>
           </div>
 
           {/* 4. Vetted Stores */}
           <div className="pref-section">
             <div className="pref-section-head">
-              <span className="section-label" style={{ margin: 0 }}>
-                Vetted Stores ({draft.stores.length})
-              </span>
+              <span className="section-label">Vetted Stores ({draft.stores.length})</span>
               <button
                 type="button"
                 className="link-btn"
@@ -488,32 +525,32 @@ export function ShoppingSettingsSheet({
             </div>
 
             {showAddStore && (
-              <div className="pref-add-box" style={{ marginBottom: 12 }}>
+              <div className="pref-add-box">
                 <div className="pref-add-grid">
                   <input
                     className="pref-input-sm"
-                    placeholder="Store name (e.g. Whole Foods Market)"
+                    placeholder="Store name"
                     value={newStoreName}
                     onChange={(e) => setNewStoreName(e.target.value)}
                   />
                   <input
                     className="pref-input-sm"
-                    placeholder="Best for (e.g. organic produce, seafood, pantry)"
+                    placeholder="Best for (e.g. organic produce, seafood)"
                     value={newStoreSpecialty}
                     onChange={(e) => setNewStoreSpecialty(e.target.value)}
                   />
                 </div>
-                <div className="pref-pill-controls" style={{ marginTop: 8 }}>
+                <div className="pref-pill-controls">
                   <button
                     type="button"
                     className={`mini-toggle ${newStoreInstacart ? 'is-on' : ''}`}
                     onClick={() => setNewStoreInstacart((v) => !v)}
                   >
-                    {newStoreInstacart ? 'On Instacart' : 'In-person only'}
+                    {newStoreInstacart ? 'Instacart' : 'In-person'}
                   </button>
                   <button
                     type="button"
-                    className="mini-toggle"
+                    className={`mini-toggle ${newStoreDistance === 'far' ? 'is-warn' : ''}`}
                     onClick={() =>
                       setNewStoreDistance((d) => (d === 'local' ? 'far' : 'local'))
                     }
@@ -522,7 +559,7 @@ export function ShoppingSettingsSheet({
                   </button>
                   <button
                     type="button"
-                    className="mini-toggle"
+                    className="mini-toggle mono"
                     onClick={() =>
                       setNewStorePrice((p) =>
                         p === 'value' ? 'mid' : p === 'mid' ? 'premium' : 'value',
@@ -544,76 +581,98 @@ export function ShoppingSettingsSheet({
             )}
 
             <div className="pref-card-list">
-              {draft.stores.map((store) => (
-                <div key={store.id} className="pref-card">
-                  <div className="pref-card-head">
-                    <span className="pref-card-title">{store.name}</span>
-                    <button
-                      type="button"
-                      className="icon-x"
-                      onClick={() => removeStore(store.id)}
-                      aria-label={`Remove ${store.name}`}
-                    >
-                      ×
-                    </button>
-                  </div>
+              {draft.stores.map((store) => {
+                const isEditing = editingStoreId === store.id;
+                const summary = [
+                  store.onInstacart ? 'Instacart' : 'In-person',
+                  store.distance === 'local' ? 'Local' : 'Far',
+                  PRICE_LABELS[store.priceTier],
+                  store.specialty,
+                ]
+                  .filter(Boolean)
+                  .join(' · ');
 
-                  <div className="pref-pill-controls">
+                return (
+                  <div key={store.id} className="pref-card">
                     <button
                       type="button"
-                      className={`mini-toggle ${store.onInstacart ? 'is-on' : ''}`}
-                      onClick={() =>
-                        updateStore(store.id, { onInstacart: !store.onInstacart })
-                      }
+                      className="pref-store-summary"
+                      onClick={() => setEditingStoreId(isEditing ? null : store.id)}
                     >
-                      {store.onInstacart ? 'Instacart' : 'In-person'}
-                    </button>
-                    <button
-                      type="button"
-                      className={`mini-toggle ${store.distance === 'far' ? 'is-warn' : ''}`}
-                      onClick={() =>
-                        updateStore(store.id, {
-                          distance: store.distance === 'local' ? 'far' : 'local',
-                        })
-                      }
-                    >
-                      {store.distance === 'local' ? 'Local' : 'Far'}
-                    </button>
-                    <button
-                      type="button"
-                      className="mini-toggle mono"
-                      onClick={() =>
-                        updateStore(store.id, {
-                          priceTier:
-                            store.priceTier === 'value'
-                              ? 'mid'
-                              : store.priceTier === 'mid'
-                              ? 'premium'
-                              : 'value',
-                        })
-                      }
-                      title="Tap to cycle price tier ($ value, $$ mid, $$$ premium)"
-                    >
-                      {PRICE_LABELS[store.priceTier]}
-                    </button>
-                    {store.retailerKey && (
-                      <span className="mono muted" style={{ fontSize: 10.5 }}>
-                        key: {store.retailerKey}
+                      <div style={{ minWidth: 0 }}>
+                        <div className="pref-card-title">{store.name}</div>
+                        <div className="pref-card-sub">{summary}</div>
+                      </div>
+                      <span className={`plan-bar-chev ${isEditing ? 'is-open' : ''}`}>
+                        {IC.chev}
                       </span>
+                    </button>
+
+                    {isEditing && (
+                      <>
+                        <div className="pref-pill-controls">
+                          <button
+                            type="button"
+                            className={`mini-toggle ${store.onInstacart ? 'is-on' : ''}`}
+                            onClick={() =>
+                              updateStore(store.id, { onInstacart: !store.onInstacart })
+                            }
+                          >
+                            {store.onInstacart ? 'Instacart' : 'In-person'}
+                          </button>
+                          <button
+                            type="button"
+                            className={`mini-toggle ${store.distance === 'far' ? 'is-warn' : ''}`}
+                            onClick={() =>
+                              updateStore(store.id, {
+                                distance: store.distance === 'local' ? 'far' : 'local',
+                              })
+                            }
+                          >
+                            {store.distance === 'local' ? 'Local' : 'Far'}
+                          </button>
+                          <button
+                            type="button"
+                            className="mini-toggle mono"
+                            onClick={() =>
+                              updateStore(store.id, {
+                                priceTier:
+                                  store.priceTier === 'value'
+                                    ? 'mid'
+                                    : store.priceTier === 'mid'
+                                    ? 'premium'
+                                    : 'value',
+                              })
+                            }
+                            title="Tap to cycle price tier"
+                          >
+                            {PRICE_LABELS[store.priceTier]}
+                          </button>
+                          {store.retailerKey && (
+                            <span className="instacart-status-pill is-live">Verified</span>
+                          )}
+                          <button
+                            type="button"
+                            className="link-btn is-danger"
+                            onClick={() => removeStore(store.id)}
+                          >
+                            Remove
+                          </button>
+                        </div>
+
+                        <input
+                          className="pref-input-sm pref-specialty-input"
+                          value={store.specialty}
+                          onChange={(e) =>
+                            updateStore(store.id, { specialty: e.target.value })
+                          }
+                          placeholder="Specialty / strengths…"
+                        />
+                      </>
                     )}
                   </div>
-
-                  <input
-                    className="pref-input-sm"
-                    style={{ marginTop: 8, width: '100%' }}
-                    value={store.specialty}
-                    onChange={(e) =>
-                      updateStore(store.id, { specialty: e.target.value })
-                    }
-                    placeholder="Specialty / strengths…"
-                  />
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         </div>

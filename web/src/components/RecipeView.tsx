@@ -38,6 +38,19 @@ const QUICK_ADJUST_PROMPTS = [
   { label: '2×', prompt: 'Double this recipe (2x)' },
 ];
 
+const ING_NUM =
+  '(?:\\d+\\s+\\d+\\/\\d+|\\d+\\s*[¼½¾⅓⅔⅛⅜⅝⅞]|\\d+\\/\\d+|\\d+(?:[.,]\\d+)?|[¼½¾⅓⅔⅛⅜⅝⅞])';
+const ING_UNIT =
+  '(?:tbsp|tsp|tablespoons?|teaspoons?|cups?|oz|ounces?|lb|lbs|pounds?|g|kg|ml|l|quarts?|qt|pints?|pt|cloves?|cans?|bunch(?:es)?|sprigs?|stalks?|slices?|pinch(?:es)?|heads?|sticks?|handfuls?|pieces?|jars?|packages?|bags?|bottles?|ears?|sheets?|dash(?:es)?|inch(?:es)?|large|medium|small)';
+const ING_ATOM = `(?:${ING_NUM}(?:\\s*-?\\s*(?:–|-|to|or)\\s*${ING_NUM})?(?:(?:\\s*|-)${ING_UNIT}\\b\\.?){0,2}(?:\\s*\\([^)]*\\d[^)]*\\)(?:\\s+${ING_UNIT}\\b\\.?)?)?)`;
+const ING_QTY_RE = new RegExp(`^(${ING_ATOM}(?:\\s+plus\\s+${ING_ATOM})?)\\s+(.+)$`, 'i');
+
+function splitIngQty(raw: string): [string | null, string] {
+  const m = raw.trim().match(ING_QTY_RE);
+  if (!m) return [null, raw];
+  return [m[1].trim(), m[2]];
+}
+
 function renderStepWithTimers(
   text: string,
   stepIdx: number,
@@ -69,7 +82,9 @@ function renderStepWithTimers(
     if (start > cursor) {
       nodes.push(<Fragment key={`t-${i}`}>{text.slice(cursor, start)}</Fragment>);
     }
-    const live = timers.find((x) => x.label === ann.label);
+    const live =
+      timers.find((x) => x.label === ann.label && x.status !== 'done') ??
+      timers.find((x) => x.label === ann.label);
     const cls = live ? (live.status === 'done' ? 'is-done' : 'is-running') : '';
     const txt = live
       ? live.status === 'done'
@@ -86,7 +101,7 @@ function renderStepWithTimers(
           onStartTimer({ label: ann.label, sec: ann.sec, recipeId, stepIdx });
         }}
       >
-        {IC.timer} <span>{txt}</span>
+        {IC.timer} <span suppressHydrationWarning>{txt}</span>
       </button>,
     );
     cursor = end;
@@ -125,7 +140,6 @@ export function RecipeView({
   const initialCached = cachedRecipe && cachedRecipe.id === recipeId ? cachedRecipe : null;
   const [recipe, setRecipe] = useState<RecipeDetail | null>(initialCached);
   const [loading, setLoading] = useState(!initialCached);
-  const [extractingTimers, setExtractingTimers] = useState(false);
   const [notesOpen, setNotesOpen] = useState(false);
   const [commentText, setCommentText] = useState('');
   const [savingNote, setSavingNote] = useState(false);
@@ -133,15 +147,24 @@ export function RecipeView({
   const [adjustPrompt, setAdjustPrompt] = useState('');
   const [adjusting, setAdjusting] = useState(false);
   const [resettingAdjust, setResettingAdjust] = useState(false);
+  const [confirmReset, setConfirmReset] = useState(false);
   const [adjustError, setAdjustError] = useState<string | null>(null);
   const [showingOriginal, setShowingOriginal] = useState(false);
+  const ingStorageKey = `ck_ing_${scopedProjectId ?? 'lib'}_${recipeId}`;
   const [checkedIngs, setCheckedIngs] = useState<Record<number, boolean>>({});
   const bodyRef = useRef<HTMLDivElement>(null);
   const adjustInputRef = useRef<HTMLTextAreaElement>(null);
+  const confirmResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cachedRecipeRef = useRef<RecipeDetail | null>(cachedRecipe);
   cachedRecipeRef.current = cachedRecipe;
   const onCacheRecipeRef = useRef(onCacheRecipe);
   onCacheRecipeRef.current = onCacheRecipe;
+
+  useEffect(() => {
+    return () => {
+      if (confirmResetTimerRef.current) clearTimeout(confirmResetTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -149,8 +172,17 @@ export function RecipeView({
     setAdjustOpen(false);
     setAdjustError(null);
     setShowingOriginal(false);
-    setCheckedIngs({});
-    setExtractingTimers(false);
+    setConfirmReset(false);
+    if (confirmResetTimerRef.current) {
+      clearTimeout(confirmResetTimerRef.current);
+      confirmResetTimerRef.current = null;
+    }
+    try {
+      const saved = sessionStorage.getItem(ingStorageKey);
+      setCheckedIngs(saved ? (JSON.parse(saved) as Record<number, boolean>) : {});
+    } catch {
+      setCheckedIngs({});
+    }
 
     async function maybeExtractTimers(rec: RecipeDetail) {
       if (
@@ -161,7 +193,6 @@ export function RecipeView({
       ) {
         return;
       }
-      setExtractingTimers(true);
       try {
         const tr = await fetch(`/api/recipes/${rec.id}/timers`, { method: 'POST' });
         if (tr.ok && !cancelled) {
@@ -178,8 +209,6 @@ export function RecipeView({
         }
       } catch {
         // ignore
-      } finally {
-        if (!cancelled) setExtractingTimers(false);
       }
     }
 
@@ -379,6 +408,11 @@ export function RecipeView({
       setRecipe(updated);
       setShowingOriginal(false);
       setCheckedIngs({});
+      try {
+        sessionStorage.removeItem(ingStorageKey);
+      } catch {
+        // ignore storage errors
+      }
       setAdjustPrompt('');
       setAdjustOpen(false);
       onCacheRecipeRef.current?.(updated, scopedProjectId);
@@ -410,6 +444,11 @@ export function RecipeView({
         setRecipe(updated);
         setShowingOriginal(false);
         setCheckedIngs({});
+        try {
+          sessionStorage.removeItem(ingStorageKey);
+        } catch {
+          // ignore storage errors
+        }
         onCacheRecipeRef.current?.(updated, scopedProjectId);
         onRecipeUpdated?.(updated, scopedProjectId);
         onToast('Reset to original recipe');
@@ -425,14 +464,14 @@ export function RecipeView({
 
   if (isLoading) {
     return (
-      <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+      <div className="recipe-pane">
         <div className="sheet-head">
           <div style={{ flex: 1 }}>
             <div className="skel" style={{ height: 22, width: '72%', marginBottom: 8 }} />
             <div className="skel" style={{ height: 13, width: '48%' }} />
           </div>
           {onClose && (
-            <button className="sheet-close" onClick={onClose} aria-label="Close">
+            <button type="button" className="sheet-close" onClick={onClose} aria-label="Close">
               {IC.close}
             </button>
           )}
@@ -449,8 +488,18 @@ export function RecipeView({
 
   if (!activeRecipe) {
     return (
-      <div className="sheet-body">
-        <div className="empty-msg">Recipe not found.</div>
+      <div className="recipe-pane">
+        {onClose && !inline && (
+          <div className="sheet-head">
+            <div className="h2">Recipe</div>
+            <button type="button" className="sheet-close" onClick={onClose} aria-label="Close">
+              {IC.close}
+            </button>
+          </div>
+        )}
+        <div className="sheet-body">
+          <div className="empty-msg">Recipe not found.</div>
+        </div>
       </div>
     );
   }
@@ -473,91 +522,93 @@ export function RecipeView({
     ? activeRecipe.originalSnapshot!.stepTimers || []
     : activeRecipe.stepTimers || [];
 
-  const metaParts = [
-    formatSourceLabel(activeRecipe.author, activeRecipe.sourceSite),
+  const sourceLabel = formatSourceLabel(activeRecipe.author, activeRecipe.sourceSite);
+  const specParts = [
     fmtMinutes(viewTotalMinutes),
     viewYieldText,
     activeRecipe.rating ? `${activeRecipe.rating}★` : null,
-    activeRecipe.timesCooked > 0 ? `Cooked ${activeRecipe.timesCooked}×` : null,
   ].filter(Boolean);
+  const checkedCount = useOriginal
+    ? 0
+    : viewIngredients.reduce((n, _, i) => n + (checkedIngs[i] ? 1 : 0), 0);
+
+  function toggleIngChecked(i: number) {
+    if (useOriginal) return;
+    setCheckedIngs((prev) => {
+      const next = { ...prev, [i]: !prev[i] };
+      try {
+        sessionStorage.setItem(ingStorageKey, JSON.stringify(next));
+      } catch {
+        // ignore storage quota errors
+      }
+      return next;
+    });
+  }
 
   let flatStepCursor = 0;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
-      <div className="sheet-head">
-        <div style={{ minWidth: 0 }}>
-          <div className="h2">{activeRecipe.title}</div>
-          <div className="card-meta">{metaParts.join(' · ')}</div>
-        </div>
-        <div className="sheet-head-actions">
-          {canAdjust && (
-            <button
-              type="button"
-              className={`btn-small ${adjustOpen ? 'ink' : hasAdjustment ? 'yellow' : ''}`}
-              onClick={() => {
-                setAdjustOpen((v) => !v);
-                setNotesOpen(false);
-                setAdjustError(null);
-              }}
-              title="Adjust ratios, ingredients, or method for this project"
-            >
-              {IC.sparkles}
-              <span>Adjust</span>
-            </button>
-          )}
-          {!readOnly && (
-            <button
-              type="button"
-              className={`btn-small ${notesOpen ? 'ink' : ''}`}
-              onClick={() => {
-                setNotesOpen((v) => !v);
-                setAdjustOpen(false);
-              }}
-              title="Notes & star rating"
-            >
-              {IC.note}
-              <span>Notes</span>
-              {activeRecipe.feedback.length > 0 && (
-                <span className="badge-count">{activeRecipe.feedback.length}</span>
-              )}
-            </button>
-          )}
+    <div className="recipe-pane">
+      <div className="sheet-head is-recipe-head">
+        <div className="recipe-head-top">
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <h2 className="recipe-title">{activeRecipe.title}</h2>
+            {specParts.length > 0 && <div className="recipe-specs">{specParts.join(' · ')}</div>}
+            {sourceLabel && <div className="recipe-prov">{sourceLabel}</div>}
+          </div>
           {onClose && !inline && (
-            <button className="sheet-close" onClick={onClose} aria-label="Close">
+            <button type="button" className="sheet-close" onClick={onClose} aria-label="Close">
               {IC.close}
             </button>
           )}
         </div>
+        {(canAdjust || !readOnly) && (
+          <div className="sheet-head-actions">
+            {canAdjust && (
+              <button
+                type="button"
+                className={`btn-small ${adjustOpen ? 'ink' : hasAdjustment ? 'yellow' : ''}`}
+                onClick={() => {
+                  setAdjustOpen((v) => !v);
+                  setNotesOpen(false);
+                  setAdjustError(null);
+                }}
+                title="Adjust ratios, ingredients, or method for this project"
+              >
+                {IC.sparkles}
+                <span>Adjust</span>
+              </button>
+            )}
+            {!readOnly && (
+              <button
+                type="button"
+                className={`btn-small ${notesOpen ? 'ink' : ''}`}
+                onClick={() => {
+                  setNotesOpen((v) => !v);
+                  setAdjustOpen(false);
+                }}
+                title="Notes & star rating"
+              >
+                {IC.note}
+                <span>Notes</span>
+                {activeRecipe.feedback.length > 0 && (
+                  <span className="badge-count">{activeRecipe.feedback.length}</span>
+                )}
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Expandable Project Instance Adjustment Panel */}
       {canAdjust && adjustOpen && (
         <div className="adjust-panel">
-          <div className="adjust-panel-head">
-            <span className="kicker">Adjust for this project</span>
-            {hasAdjustment && (
-              <button
-                type="button"
-                className="link-btn"
-                style={{ fontSize: 10.5 }}
-                disabled={resettingAdjust || adjusting}
-                onClick={resetAdjustment}
-              >
-                {resettingAdjust ? 'Resetting…' : 'Reset to original'}
-              </button>
-            )}
-          </div>
-          <p className="adjust-panel-hint">
-            Scale ratios, swap ingredients, or tweak the method. Only updates this project&apos;s copy — your saved library recipe stays unchanged.
-          </p>
-
           <div className="adjust-form">
             <textarea
               ref={adjustInputRef}
               className="adjust-input"
               rows={2}
-              placeholder="e.g. Adapt this for 3 lb of chicken, swap shallots for yellow onion, or make it dairy-free…"
+              placeholder="Scale, swap ingredients, or tweak method (this project only)…"
               value={adjustPrompt}
               disabled={adjusting}
               onChange={(e) => setAdjustPrompt(e.target.value)}
@@ -597,20 +648,6 @@ export function RecipeView({
           </div>
 
           {adjustError && <div className="adjust-error">{adjustError}</div>}
-
-          {activeRecipe.adjustment && activeRecipe.adjustment.history.length > 0 && (
-            <div className="adjust-history">
-              <div className="adjust-history-label">Applied in this project</div>
-              {activeRecipe.adjustment.history.map((item, idx) => (
-                <div key={`${item.createdAt}-${idx}`} className="adjust-history-item">
-                  <span className="adjust-history-prompt">&ldquo;{item.prompt}&rdquo;</span>
-                  {item.summary && (
-                    <span className="adjust-history-note">{item.summary}</span>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
         </div>
       )}
 
@@ -636,7 +673,7 @@ export function RecipeView({
             </button>
           </div>
 
-          {activeRecipe.feedback.length > 0 ? (
+          {activeRecipe.feedback.length > 0 && (
             <div className="note-list">
               {activeRecipe.feedback.map((fb) => (
                 <div key={fb.id} className="note-item">
@@ -645,7 +682,6 @@ export function RecipeView({
                     <button
                       type="button"
                       className="link-btn"
-                      style={{ fontSize: 10 }}
                       onClick={() => deleteComment(fb.id)}
                     >
                       Remove
@@ -654,10 +690,6 @@ export function RecipeView({
                   <div>{fb.comment}</div>
                 </div>
               ))}
-            </div>
-          ) : (
-            <div className="card-meta" style={{ marginBottom: 10 }}>
-              No notes yet — jot down tweaks, timing adjustments, or how it froze.
             </div>
           )}
 
@@ -689,18 +721,14 @@ export function RecipeView({
       <div className="sheet-body" ref={bodyRef}>
         {hasAdjustment && activeRecipe.adjustment && (
           <div className={`adjust-banner ${useOriginal ? 'is-original' : ''}`}>
-            <div className="adjust-banner-main">
-              <div className="adjust-banner-kicker">
-                {useOriginal ? 'Viewing original recipe' : 'Adjusted for this project'}
-              </div>
-              <div className="adjust-banner-summary">{activeRecipe.adjustment.summary}</div>
+            <div className="adjust-banner-summary">
+              {useOriginal ? 'Viewing original recipe' : activeRecipe.adjustment.summary}
             </div>
             <div className="adjust-banner-actions">
               {activeRecipe.originalSnapshot && (
                 <button
                   type="button"
                   className="link-btn"
-                  style={{ fontSize: 10.5 }}
                   onClick={() => setShowingOriginal((v) => !v)}
                 >
                   {useOriginal ? 'Show adjusted' : 'Original'}
@@ -709,81 +737,72 @@ export function RecipeView({
               {canAdjust && (
                 <button
                   type="button"
-                  className="link-btn"
-                  style={{ fontSize: 10.5 }}
+                  className={confirmReset ? 'btn-small primary' : 'link-btn is-danger'}
                   disabled={resettingAdjust || adjusting}
-                  onClick={resetAdjustment}
+                  onClick={() => {
+                    if (!confirmReset) {
+                      setConfirmReset(true);
+                      if (confirmResetTimerRef.current) clearTimeout(confirmResetTimerRef.current);
+                      confirmResetTimerRef.current = setTimeout(() => setConfirmReset(false), 4000);
+                      return;
+                    }
+                    if (confirmResetTimerRef.current) clearTimeout(confirmResetTimerRef.current);
+                    setConfirmReset(false);
+                    resetAdjustment();
+                  }}
                 >
-                  {resettingAdjust ? 'Resetting…' : 'Reset'}
+                  {resettingAdjust ? 'Resetting…' : confirmReset ? 'Confirm reset' : 'Reset'}
                 </button>
               )}
             </div>
           </div>
         )}
 
-        {activeRecipe.chapter && (
-          <div className="card-meta" style={{ marginTop: 0, marginBottom: 14 }}>
-            {activeRecipe.chapter}
-            {activeRecipe.pages && activeRecipe.pages.length > 0 ? ` · p. ${activeRecipe.pages.join(', ')}` : ''}
-          </div>
-        )}
-
-        <div className="kicker">Ingredients</div>
+        <h3 className="recipe-sec-title">
+          <span>Ingredients</span>
+          <span className="sec-count mono">
+            {checkedCount > 0 ? `${checkedCount}/${viewIngredients.length}` : viewIngredients.length}
+          </span>
+        </h3>
         <div className="ing-list">
           {viewIngredients.map((ing, i) => {
-            const chk = !!checkedIngs[i];
+            const chk = !useOriginal && !!checkedIngs[i];
+            const [qtyLead, restText] = splitIngQty(ing.rawText);
             return (
-              <div
+              <button
                 key={`${useOriginal ? 'orig' : 'adj'}-${ing.id}-${i}`}
+                type="button"
+                role="checkbox"
+                aria-checked={chk}
+                aria-disabled={useOriginal || undefined}
                 className={`ing-row ${chk ? 'checked' : ''}`}
-                onClick={() => setCheckedIngs((prev) => ({ ...prev, [i]: !prev[i] }))}
+                onClick={() => toggleIngChecked(i)}
               >
-                <span
-                  className={`check-box ${chk ? 'is-checked' : ''}`}
-                  style={{ width: 18, height: 18, marginTop: 1 }}
-                >
+                <span className={`check-box ${chk ? 'is-checked' : ''}`} aria-hidden="true">
                   {chk ? IC.check : null}
                 </span>
                 <span>
-                  {ing.rawText}
-                  {ing.preferredBrand && (
-                    <span className="staple-pill">{ing.preferredBrand}</span>
+                  {qtyLead ? (
+                    <>
+                      <strong className="ing-qty">{qtyLead}</strong> {restText}
+                    </>
+                  ) : (
+                    ing.rawText
                   )}
                 </span>
-              </div>
+              </button>
             );
           })}
         </div>
 
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            marginBottom: 6,
-          }}
-        >
-          <span className="kicker">Method</span>
-          {extractingTimers && (
-            <span className="mono muted" style={{ fontSize: 11 }}>
-              Finding timers…
-            </span>
-          )}
-        </div>
+        <h3 className="recipe-sec-title">Method</h3>
 
         {(() => {
           const hasHeadedSections =
             viewInstructions.length > 1 && viewInstructions.some((s) => Boolean(s.heading));
           return viewInstructions.map((sec, sIdx) => (
             <div key={sIdx} className={hasHeadedSections ? 'step-section' : undefined}>
-              {sec.heading && (
-                <div className="step-heading">
-                  <span>{sec.heading}</span>
-                  <span className="step-heading-count">
-                    {sec.steps.length} {sec.steps.length === 1 ? 'step' : 'steps'}
-                  </span>
-                </div>
-              )}
+              {sec.heading && <div className="step-heading">{sec.heading}</div>}
               {sec.steps.map((st, localIdx) => {
                 const globalIdx = flatStepCursor++;
                 const displayStepNum = hasHeadedSections ? localIdx + 1 : globalIdx + 1;
@@ -793,7 +812,7 @@ export function RecipeView({
                     id={`rstep-${activeRecipe.id}-${globalIdx}`}
                     className={`step-block ${focusStepIdx === globalIdx ? 'is-focus' : ''}`}
                   >
-                    <div className="step-num">Step {displayStepNum}</div>
+                    <div className="step-num">{displayStepNum}</div>
                     <div className="step-text">
                       {renderStepWithTimers(
                         st,
@@ -813,37 +832,27 @@ export function RecipeView({
         })()}
 
         {activeRecipe.sourceNotes.length > 0 && (
-          <div style={{ marginTop: 22 }}>
-            <div className="kicker" style={{ marginBottom: 8 }}>Cook&apos;s notes</div>
+          <div className="cooks-notes-box">
+            <div className="section-label">Cook&apos;s notes</div>
             {activeRecipe.sourceNotes.map((n, i) => (
-              <p
-                key={i}
-                style={{
-                  fontSize: 13.5,
-                  color: 'var(--ink-soft)',
-                  lineHeight: 1.55,
-                  marginBottom: 8,
-                }}
-              >
-                {n}
-              </p>
+              <p key={i}>{n}</p>
             ))}
           </div>
         )}
 
         {activeRecipe.links.length > 0 && (
           <div className="subrec-box">
-            <div className="kicker" style={{ marginBottom: 4 }}>Linked recipes</div>
+            <div className="section-label">Linked recipes</div>
             {activeRecipe.links.map((lk) => {
               const inProj = activeProjectRecipeIds.includes(lk.recipeId);
               return (
                 <div key={`${lk.recipeId}-${lk.relation}`} className="subrec-row">
                   <button
                     type="button"
-                    style={{ textAlign: 'left', cursor: 'pointer', flex: 1, minWidth: 0 }}
+                    className="subrec-link"
                     onClick={() => onOpenRecipe(lk.recipeId, null)}
                   >
-                    <div style={{ fontSize: 14, fontWeight: 700 }}>{lk.title}</div>
+                    <div className="plan-item-title">{lk.title}</div>
                     <div className="plan-item-meta">
                       {lk.relation}
                       {lk.totalMinutes ? ` · ${fmtMinutes(lk.totalMinutes)}` : ''}
@@ -852,10 +861,17 @@ export function RecipeView({
                   {onAddToActiveProject && (
                     <button
                       type="button"
-                      className={`btn-small ${inProj ? 'ink' : ''}`}
+                      className={`btn-small ${inProj ? 'is-in-set' : ''}`}
                       onClick={() => onAddToActiveProject(lk.recipeId)}
                     >
-                      {inProj ? 'In set' : '+ Add'}
+                      {inProj ? (
+                        <>
+                          {IC.check}
+                          <span>In set</span>
+                        </>
+                      ) : (
+                        '+ Add'
+                      )}
                     </button>
                   )}
                 </div>
@@ -865,7 +881,7 @@ export function RecipeView({
         )}
 
         {activeRecipe.sourceUrl && (
-          <div style={{ marginTop: 20 }}>
+          <div className="recipe-source-foot">
             <a
               href={activeRecipe.sourceUrl}
               target="_blank"

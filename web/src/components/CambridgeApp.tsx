@@ -57,8 +57,43 @@ export function CambridgeApp({
     projectId?: string | null;
   } | null>(null);
   const [timerSheetOpen, setTimerSheetOpen] = useState(false);
+  const [cookJumpTarget, setCookJumpTarget] = useState<{
+    recipeId: number;
+    focusStepIdx: number | null;
+    seq: number;
+  } | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
+  // Close mobile recipe sheet when resizing onto desktop Cook split view
+  useEffect(() => {
+    const mq = window.matchMedia('(min-width: 860px)');
+    const onChange = (e: MediaQueryListEvent) => {
+      if (e.matches && tab === 'cook') setRecipeSheet(null);
+    };
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, [tab]);
+
+  // Escape dismisses open recipe sheet (unless TimerSheet is open above it)
+  useEffect(() => {
+    if (!recipeSheet || timerSheetOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        setRecipeSheet(null);
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [recipeSheet, timerSheetOpen]);
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
@@ -282,7 +317,10 @@ export function CambridgeApp({
       {/* Desktop / Tablet Left Sidebar */}
       <aside className="app-sidebar">
         <div className="sidebar-brand">
-          <div className="sidebar-title">Kitchen</div>
+          <div className="sidebar-wordmark">
+            <span className="sidebar-mark" aria-hidden="true">K</span>
+            <div className="sidebar-title">Kitchen</div>
+          </div>
         </div>
 
         <nav className="sidebar-nav" aria-label="Primary">
@@ -324,18 +362,18 @@ export function CambridgeApp({
         />
 
         <div className="sidebar-footer">
+          {timers.length === 0 && (
+            <button
+              type="button"
+              className="link-btn"
+              onClick={() => setTimerSheetOpen(true)}
+            >
+              Timers
+            </button>
+          )}
           <button
             type="button"
             className="link-btn"
-            style={{ color: 'var(--ink-faint)' }}
-            onClick={() => setTimerSheetOpen(true)}
-          >
-            Timers{timers.length ? ` (${timers.length})` : ''}
-          </button>
-          <button
-            type="button"
-            className="link-btn"
-            style={{ color: 'var(--ink-faint)' }}
             onClick={handleLogout}
           >
             Sign out
@@ -361,49 +399,73 @@ export function CambridgeApp({
             onOpenRecipe={(rid, pid) =>
               setRecipeSheet({ recipeId: rid, focusStepIdx: null, projectId: pid ?? null })
             }
+            onLogout={handleLogout}
             onToast={showToast}
           />
         )}
 
-        {tab === 'cook' && activeProjectId && (
-          <CookView
-            activeProjectId={activeProjectId}
-            activeProjectRecipeIds={activeProj?.recipeIds || []}
-            activeProjectRecipes={activeProj?.recipes || []}
-            initialData={cookCache[activeProjectId] ?? null}
-            onDataChange={(payload) =>
-              setCookCache((prev) => ({ ...prev, [payload.projectId]: payload }))
-            }
-            recipeCache={recipeCache}
-            onCacheRecipe={cacheRecipe}
-            timers={timers}
-            nowMs={nowMs}
-            onStartTimer={startTimer}
-            onOpenRecipeMobile={(rid, stepIdx) =>
-              setRecipeSheet({
-                recipeId: rid,
-                focusStepIdx: stepIdx ?? null,
-                projectId: activeProjectId,
-              })
-            }
-            onAddRecipeToActive={(rid) => handleToggleRecipe(activeProjectId, rid)}
-            onRecipeUpdated={handleRecipeUpdated}
-            onToast={showToast}
-          />
+        {tab === 'cook' && (
+          activeProjectId ? (
+            <CookView
+              activeProjectId={activeProjectId}
+              projectTitle={activeProj?.title}
+              activeProjectRecipeIds={activeProj?.recipeIds || []}
+              activeProjectRecipes={activeProj?.recipes || []}
+              initialData={cookCache[activeProjectId] ?? null}
+              onDataChange={(payload) =>
+                setCookCache((prev) => ({ ...prev, [payload.projectId]: payload }))
+              }
+              recipeCache={recipeCache}
+              onCacheRecipe={cacheRecipe}
+              timers={timers}
+              nowMs={nowMs}
+              onStartTimer={startTimer}
+              onOpenTimers={() => setTimerSheetOpen(true)}
+              jumpTarget={cookJumpTarget}
+              onOpenRecipeMobile={(rid, stepIdx) =>
+                setRecipeSheet({
+                  recipeId: rid,
+                  focusStepIdx: stepIdx ?? null,
+                  projectId: activeProjectId,
+                })
+              }
+              onAddRecipeToActive={(rid) => handleToggleRecipe(activeProjectId, rid)}
+              onRecipeUpdated={handleRecipeUpdated}
+              onToast={showToast}
+            />
+          ) : (
+            <div className="screen">
+              <h1 className="h1">Cook</h1>
+              <div className="empty-msg">No active project yet.</div>
+              <button type="button" className="btn-small primary lg" onClick={handleCreateProject}>
+                + New project
+              </button>
+            </div>
+          )
         )}
 
-        {tab === 'shopping' && activeProjectId && (
-          <ShoppingView
-            activeProjectId={activeProjectId}
-            onOpenRecipe={(rid) =>
-              setRecipeSheet({
-                recipeId: rid,
-                focusStepIdx: null,
-                projectId: activeProjectId,
-              })
-            }
-            onToast={showToast}
-          />
+        {tab === 'shopping' && (
+          activeProjectId ? (
+            <ShoppingView
+              activeProjectId={activeProjectId}
+              onOpenRecipe={(rid) =>
+                setRecipeSheet({
+                  recipeId: rid,
+                  focusStepIdx: null,
+                  projectId: activeProjectId,
+                })
+              }
+              onToast={showToast}
+            />
+          ) : (
+            <div className="screen">
+              <h1 className="h1">Shopping</h1>
+              <div className="empty-msg">No active project yet.</div>
+              <button type="button" className="btn-small primary lg" onClick={handleCreateProject}>
+                + New project
+              </button>
+            </div>
+          )
         )}
 
         {/* Mobile Timer Dock + Bottom Tab Bar */}
@@ -459,7 +521,7 @@ export function CambridgeApp({
         return (
           <div className="sheet-root">
             <div className="sheet-dim" onClick={() => setRecipeSheet(null)} />
-            <div className="sheet as-drawer">
+            <div className="sheet as-drawer" role="dialog" aria-modal="true" aria-label="Recipe">
               <div className="sheet-grip" onClick={() => setRecipeSheet(null)}>
                 <div />
               </div>
@@ -509,6 +571,10 @@ export function CambridgeApp({
           onStartPreset={(label, sec) => startTimer({ label, sec })}
           onJumpToRecipe={(rid, stepIdx) => {
             setTimerSheetOpen(false);
+            if (tab === 'cook' && typeof window !== 'undefined' && window.innerWidth >= 860) {
+              setCookJumpTarget({ recipeId: rid, focusStepIdx: stepIdx, seq: Date.now() });
+              return;
+            }
             setRecipeSheet({
               recipeId: rid,
               focusStepIdx: stepIdx,

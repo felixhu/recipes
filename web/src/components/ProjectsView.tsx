@@ -20,14 +20,14 @@ interface ProjectsViewProps {
   onProjectsRefresh: (projects: ProjectItem[]) => void;
   onCacheRecipes?: (recipes: RecipeDetail[], projectId?: string | null) => void;
   onOpenRecipe: (recipeId: number, projectId?: string | null) => void;
+  onLogout?: () => void;
   onToast: (msg: string) => void;
 }
 
 const STARTERS = [
-  'Have about 2 hours this weekend. Alice Waters / Mediterranean feel — want two dishes that freeze well plus a quick vegetable for tonight.',
-  'Quick weeknight dinner under 35 minutes using recipes I have not made yet.',
-  'Something cozy by Paula Wolfert or David Lebovitz with chicken and aromatics.',
-  'Show me recipes I have rated 4+ stars or notes I loved.',
+  'Two make-ahead Mediterranean mains plus a quick side',
+  'Weeknight dinner under 35 minutes I haven’t tried',
+  'Cozy chicken dinner from my highest-rated recipes',
 ];
 
 const LONG_PRESS_MS = 450;
@@ -77,6 +77,7 @@ export function ProjectsView({
   onProjectsRefresh,
   onCacheRecipes,
   onOpenRecipe,
+  onLogout,
   onToast,
 }: ProjectsViewProps) {
   const [messagesByProject, setMessagesByProject] = useState<Record<string, ProjectMessage[]>>({});
@@ -86,14 +87,19 @@ export function ProjectsView({
   const [shareProjectId, setShareProjectId] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
+  const [streamingProjectId, setStreamingProjectId] = useState<string | null>(null);
   const [streamStatus, setStreamStatus] = useState('');
   const [streamText, setStreamText] = useState('');
   const [streamProposed, setStreamProposed] = useState<RecipeSummary[]>([]);
   const [localTitle, setLocalTitle] = useState('');
   const [projectMenu, setProjectMenu] = useState<ProjectMenuState | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [pressingProjectId, setPressingProjectId] = useState<string | null>(null);
   const chatScrollRef = useRef<HTMLDivElement>(null);
   const titleDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const deleteConfirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const chatAbortRef = useRef<AbortController | null>(null);
+  const effectiveProjectIdRef = useRef<string | null>(null);
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const touchStartPosRef = useRef<{ x: number; y: number } | null>(null);
   const isTouchActiveRef = useRef(false);
@@ -103,11 +109,14 @@ export function ProjectsView({
   const menuOpenedAtRef = useRef(0);
 
   const activeProj = projects.find((p) => p.id === activeProjectId) || projects[0];
-  const others = projects.filter((p) => p.id !== activeProj?.id);
+  const orderedProjects = activeProj
+    ? [activeProj, ...projects.filter((p) => p.id !== activeProj.id)]
+    : projects;
 
   // On desktop, always show a selected project on the right (fallback to activeProj)
   const effectiveProject =
     (openProjectId ? projects.find((p) => p.id === openProjectId) : null) || activeProj;
+  effectiveProjectIdRef.current = effectiveProject?.id ?? null;
   const shareProject = shareProjectId
     ? projects.find((p) => p.id === shareProjectId) || null
     : null;
@@ -116,6 +125,11 @@ export function ProjectsView({
     if (!effectiveProject) return;
     setLocalTitle(effectiveProject.title);
     setPlanOpen(false);
+    setConfirmDeleteId(null);
+    if (deleteConfirmTimerRef.current) {
+      clearTimeout(deleteConfirmTimerRef.current);
+      deleteConfirmTimerRef.current = null;
+    }
     let cancelled = false;
     setLoadingChat(true);
     fetch(`/api/projects/${encodeURIComponent(effectiveProject.id)}`)
@@ -156,9 +170,14 @@ export function ProjectsView({
     const pid = effectiveProject.id;
     setDraft('');
     setSending(true);
+    setStreamingProjectId(pid);
     setStreamStatus('Thinking…');
     setStreamText('');
     setStreamProposed([]);
+
+    const controller = new AbortController();
+    chatAbortRef.current?.abort();
+    chatAbortRef.current = controller;
 
     const optimisticUser: ProjectMessage = {
       id: `opt-${Date.now()}`,
@@ -177,6 +196,7 @@ export function ProjectsView({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ projectId: pid, message: text }),
+        signal: controller.signal,
       });
 
       if (!res.ok || !res.body) {
@@ -213,7 +233,9 @@ export function ProjectsView({
                 if (Array.isArray(data.recipeDetails) && data.recipeDetails.length > 0) {
                   onCacheRecipes?.(data.recipeDetails);
                 }
-                if (typeof data.title === 'string' && data.title) setLocalTitle(data.title);
+                if (typeof data.title === 'string' && data.title && effectiveProjectIdRef.current === pid) {
+                  setLocalTitle(data.title);
+                }
               } else if (currentEvent === 'done') {
                 if (data.message) {
                   setMessagesByProject((prev) => ({
@@ -240,13 +262,38 @@ export function ProjectsView({
         }
       }
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Chat failed');
+      if ((err as Error)?.name !== 'AbortError') {
+        onToast(err instanceof Error ? err.message : 'Chat failed');
+      }
     } finally {
-      setSending(false);
-      setStreamStatus('');
-      setStreamText('');
-      setStreamProposed([]);
+      if (chatAbortRef.current === controller) {
+        chatAbortRef.current = null;
+        setSending(false);
+        setStreamingProjectId(null);
+        setStreamStatus('');
+        setStreamText('');
+        setStreamProposed([]);
+      }
     }
+  }
+
+  function requestDeleteProject(id: string, closeMenu = false) {
+    if (confirmDeleteId === id) {
+      if (deleteConfirmTimerRef.current) clearTimeout(deleteConfirmTimerRef.current);
+      setConfirmDeleteId(null);
+      if (closeMenu) setProjectMenu(null);
+      onDeleteProject(id);
+      return;
+    }
+    setConfirmDeleteId(id);
+    if (deleteConfirmTimerRef.current) clearTimeout(deleteConfirmTimerRef.current);
+    deleteConfirmTimerRef.current = setTimeout(() => setConfirmDeleteId(null), 4000);
+  }
+
+  function closeProjectMenu() {
+    setProjectMenu(null);
+    setConfirmDeleteId(null);
+    if (deleteConfirmTimerRef.current) clearTimeout(deleteConfirmTimerRef.current);
   }
 
   function handleTitleInput(val: string) {
@@ -261,7 +308,9 @@ export function ProjectsView({
 
   useEffect(() => {
     return () => {
+      chatAbortRef.current?.abort();
       if (titleDebounceRef.current) clearTimeout(titleDebounceRef.current);
+      if (deleteConfirmTimerRef.current) clearTimeout(deleteConfirmTimerRef.current);
       if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
       if (touchResetTimerRef.current) clearTimeout(touchResetTimerRef.current);
       if (suppressResetTimerRef.current) clearTimeout(suppressResetTimerRef.current);
@@ -271,7 +320,7 @@ export function ProjectsView({
   useEffect(() => {
     if (!projectMenu) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setProjectMenu(null);
+      if (e.key === 'Escape') closeProjectMenu();
     };
     window.addEventListener('keydown', onKeyDown);
     if (projectMenu.mode === 'popover') {
@@ -330,7 +379,6 @@ export function ProjectsView({
   }
 
   function renderProjectCard(p: ProjectItem, isAct: boolean, isSelected: boolean) {
-    const maxM = p.recipes.reduce((m, r) => Math.max(m, r.totalMinutes || 0), 0);
     const isMenuTarget = projectMenu?.projectId === p.id;
     const isPressing = pressingProjectId === p.id;
     return (
@@ -416,15 +464,9 @@ export function ProjectsView({
           {isAct && <span className="active-tag">Active</span>}
         </div>
         {p.recipes.length > 0 ? (
-          <>
-            <div className="proj-dishes">
-              {p.recipes.map((r) => r.shortTitle).join(' · ')}
-            </div>
-            <div className="card-meta">
-              {p.recipes.length} {p.recipes.length === 1 ? 'recipe' : 'recipes'}
-              {maxM > 0 ? ` · ~${fmtMinutes(maxM)}` : ''}
-            </div>
-          </>
+          <div className="proj-dishes">
+            {p.recipes.map((r) => r.shortTitle).join(' · ')}
+          </div>
         ) : (
           <div className="card-meta">No recipes yet</div>
         )}
@@ -436,56 +478,50 @@ export function ProjectsView({
     <>
       <h1 className="h1">Projects</h1>
 
-      {activeProj && (
+      {orderedProjects.length > 0 && (
         <div className="proj-list">
-          {renderProjectCard(activeProj, true, effectiveProject?.id === activeProj.id)}
+          {orderedProjects.map((p) =>
+            renderProjectCard(p, p.id === activeProj?.id, effectiveProject?.id === p.id),
+          )}
         </div>
-      )}
-
-      {others.length > 0 && (
-        <>
-          <div className="section-label">Other projects</div>
-          <div className="proj-list">
-            {others.map((p) =>
-              renderProjectCard(p, false, effectiveProject?.id === p.id),
-            )}
-          </div>
-        </>
       )}
 
       <button
         type="button"
         className="dashed-btn"
-        style={{ marginTop: 16 }}
         onClick={onCreateProject}
       >
         + New project
       </button>
+
+      {onLogout && (
+        <div className="mobile-only mobile-signout-row">
+          <button type="button" className="link-btn" onClick={onLogout}>
+            Sign out
+          </button>
+        </div>
+      )}
     </>
   );
 
   const chatPane = effectiveProject ? (
-    <div className="screen no-pad" style={{ height: '100%' }}>
+    <div className="screen no-pad">
       <div className="session-head">
-        <div className="session-head-top">
-          <button
-            type="button"
-            className="back-btn mobile-only"
-            onClick={() => onSelectProject(null)}
-          >
-            ← Projects
-          </button>
-          <span className="kicker desktop-only">Planning session</span>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <button
-              type="button"
-              className={`btn-small ${effectiveProject.shareToken ? 'yellow' : ''}`}
-              onClick={() => setShareProjectId(effectiveProject.id)}
-              title="Share Cook & Shopping link"
-            >
-              {IC.share}
-              <span>{effectiveProject.shareToken ? 'Shared' : 'Share'}</span>
-            </button>
+        <button
+          type="button"
+          className="back-btn mobile-only"
+          onClick={() => onSelectProject(null)}
+        >
+          ← Projects
+        </button>
+        <div className="session-head-row">
+          <input
+            className="session-title-input"
+            value={localTitle}
+            onChange={(e) => handleTitleInput(e.target.value)}
+            aria-label="Project title"
+          />
+          <div className="session-head-actions">
             {effectiveProject.id === activeProjectId ? (
               <span className="active-tag">Active</span>
             ) : (
@@ -497,101 +533,105 @@ export function ProjectsView({
                 Make active
               </button>
             )}
+            <button
+              type="button"
+              className={`btn-small ${effectiveProject.shareToken ? 'yellow' : ''}`}
+              onClick={() => setShareProjectId(effectiveProject.id)}
+              title="Share Cook & Shopping link"
+            >
+              {IC.share}
+              <span>{effectiveProject.shareToken ? 'Shared' : 'Share'}</span>
+            </button>
             {projects.length > 1 && (
               <button
                 type="button"
-                className="link-btn"
-                style={{ color: 'var(--ink-faint)' }}
-                onClick={() => onDeleteProject(effectiveProject.id)}
+                className={
+                  confirmDeleteId === effectiveProject.id
+                    ? 'btn-small primary'
+                    : 'link-btn is-muted-danger'
+                }
+                onClick={() => requestDeleteProject(effectiveProject.id, false)}
               >
-                Delete
+                {confirmDeleteId === effectiveProject.id ? 'Confirm delete' : 'Delete'}
               </button>
             )}
           </div>
         </div>
-        <input
-          className="session-title-input"
-          value={localTitle}
-          onChange={(e) => handleTitleInput(e.target.value)}
-          aria-label="Project title"
-        />
       </div>
 
       {/* Pinned Latest Recipe Set */}
-      <div className="plan-bar">
-        <button
-          type="button"
-          className="plan-bar-btn"
-          onClick={() => setPlanOpen((v) => !v)}
-        >
-          <span className="plan-bar-summary">
-            {effectiveProject.recipes.length > 0
-              ? `${effectiveProject.recipes.length} ${
-                  effectiveProject.recipes.length === 1 ? 'recipe' : 'recipes'
-                } · ${effectiveProject.recipes.map((r) => r.shortTitle).join(', ')}`
-              : 'No recipes in set yet'}
-          </span>
-          <span
-            style={{
-              transform: `rotate(${planOpen ? 180 : 0}deg)`,
-              transition: 'transform .15s',
-              flex: 'none',
-              display: 'inline-flex',
-            }}
+      <div className={`plan-bar ${planOpen ? 'is-open' : ''}`}>
+        {effectiveProject.recipes.length === 0 ? (
+          <button
+            type="button"
+            className="plan-bar-btn is-empty"
+            onClick={() => setPickerOpen(true)}
           >
-            {IC.chev}
-          </span>
-        </button>
+            <span>+ Add recipe from library</span>
+          </button>
+        ) : (
+          <>
+            <div className="plan-bar-row">
+              <button
+                type="button"
+                className="plan-bar-btn"
+                onClick={() => setPlanOpen((v) => !v)}
+              >
+                <span className="plan-bar-left">
+                  <span className="badge-count">{effectiveProject.recipes.length}</span>
+                  <span className="plan-bar-summary">
+                    {effectiveProject.recipes.map((r) => r.shortTitle).join(' · ')}
+                  </span>
+                </span>
+                <span className={`plan-bar-chev ${planOpen ? 'is-open' : ''}`}>
+                  {IC.chev}
+                </span>
+              </button>
+              <button
+                type="button"
+                className="btn-small ghost"
+                onClick={() => setPickerOpen(true)}
+              >
+                + Library
+              </button>
+            </div>
 
-        {planOpen && (
-          <div className="plan-drawer">
-            {effectiveProject.recipes.length > 0 ? (
-              effectiveProject.recipes.map((r) => (
-                <div
-                  key={r.id}
-                  className="plan-item-row"
-                  onClick={() => onOpenRecipe(r.id, effectiveProject.id)}
-                >
-                  <div style={{ minWidth: 0 }}>
-                    <div className="plan-item-title">{r.title}</div>
-                    <div className="plan-item-meta">
-                      {[
-                        formatSourceLabel(r.author, r.sourceSite),
-                        fmtMinutes(r.totalMinutes),
-                        r.rating ? `${r.rating}★` : null,
-                      ]
-                        .filter(Boolean)
-                        .join(' · ')}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    className="icon-x"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onToggleRecipe(effectiveProject.id, r.id);
-                    }}
-                    aria-label="Remove recipe"
+            {planOpen && (
+              <div className="plan-drawer">
+                {effectiveProject.recipes.map((r) => (
+                  <div
+                    key={r.id}
+                    className="plan-item-row"
+                    onClick={() => onOpenRecipe(r.id, effectiveProject.id)}
                   >
-                    ×
-                  </button>
-                </div>
-              ))
-            ) : (
-              <div className="card-meta" style={{ padding: '4px 0 8px' }}>
-                Recommended recipes appear here as you chat, or add one directly below.
+                    <div style={{ minWidth: 0 }}>
+                      <div className="plan-item-title">{r.title}</div>
+                      <div className="plan-item-meta">
+                        {[
+                          formatSourceLabel(r.author, r.sourceSite),
+                          fmtMinutes(r.totalMinutes),
+                          r.rating ? `${r.rating}★` : null,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="icon-x"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onToggleRecipe(effectiveProject.id, r.id);
+                      }}
+                      aria-label="Remove recipe"
+                    >
+                      {IC.close}
+                    </button>
+                  </div>
+                ))}
               </div>
             )}
-
-            <button
-              type="button"
-              className="dashed-btn"
-              style={{ marginTop: 8, padding: '9px 12px', fontSize: 13 }}
-              onClick={() => setPickerOpen(true)}
-            >
-              + Add recipe from library
-            </button>
-          </div>
+          </>
         )}
       </div>
 
@@ -605,9 +645,6 @@ export function ProjectsView({
         ) : (messagesByProject[effectiveProject.id] || []).length === 0 && !sending ? (
           <div className="empty-chat">
             <div className="h2">What are we cooking?</div>
-            <p>
-              Tell me your time, ingredients on hand, effort level, authors, freezer goals — or ask for untried recipes or past favorites from your 4,720-recipe library.
-            </p>
             <div className="starter-list">
               {STARTERS.map((s) => (
                 <button
@@ -616,7 +653,7 @@ export function ProjectsView({
                   className="starter-btn"
                   onClick={() => sendMessage(s)}
                 >
-                  “{s}”
+                  {s}
                 </button>
               ))}
             </div>
@@ -649,7 +686,7 @@ export function ProjectsView({
                         return (
                           <div
                             key={r.id}
-                            className="chat-rec-row"
+                            className={`chat-rec-row ${inSet ? 'is-in-set' : ''}`}
                             onClick={() => onOpenRecipe(r.id, effectiveProject.id)}
                           >
                             <div style={{ minWidth: 0 }}>
@@ -676,7 +713,7 @@ export function ProjectsView({
               );
             })}
 
-            {sending && (
+            {sending && streamingProjectId === effectiveProject.id && (
               <div className="msg assistant">
                 {streamStatus && (
                   <div className="tool-status">
@@ -736,17 +773,12 @@ export function ProjectsView({
           {sending ? '…' : 'Send'}
         </button>
       </div>
-
-      {pickerOpen && (
-        <RecipePickerSheet
-          projectRecipeIds={effectiveProject.recipeIds}
-          onToggleRecipe={(rid) => onToggleRecipe(effectiveProject.id, rid)}
-          onOpenRecipe={(rid) => onOpenRecipe(rid)}
-          onClose={() => setPickerOpen(false)}
-        />
-      )}
     </div>
-  ) : null;
+  ) : (
+    <div className="screen">
+      <div className="empty-msg">Create a project to start planning.</div>
+    </div>
+  );
 
   const menuProject = projectMenu
     ? projects.find((p) => p.id === projectMenu.projectId) || null
@@ -755,26 +787,30 @@ export function ProjectsView({
 
   return (
     <>
-      {/* Mobile: either Projects list OR Open Project Chat */}
-      <div className="mobile-only" style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-        {openProjectId ? chatPane : <div className="screen">{listPane}</div>}
-      </div>
-
-      {/* Tablet / Desktop: Split pane */}
-      <div className="desktop-only split-view">
+      {/* Single-DOM Responsive Split View (CSS toggles mobile list vs chat) */}
+      <div className={`split-view is-projects-split ${openProjectId ? 'has-open-project' : ''}`}>
         <div className="split-left">{listPane}</div>
         <div className="split-right">{chatPane}</div>
       </div>
+
+      {pickerOpen && effectiveProject && (
+        <RecipePickerSheet
+          projectRecipeIds={effectiveProject.recipeIds}
+          onToggleRecipe={(rid) => onToggleRecipe(effectiveProject.id, rid)}
+          onOpenRecipe={(rid) => onOpenRecipe(rid, effectiveProject.id)}
+          onClose={() => setPickerOpen(false)}
+        />
+      )}
 
       {/* Desktop Right-Click Context Menu */}
       {projectMenu && projectMenu.mode === 'popover' && menuProject && (
         <>
           <div
             className="ctx-backdrop"
-            onClick={() => setProjectMenu(null)}
+            onClick={closeProjectMenu}
             onContextMenu={(e) => {
               e.preventDefault();
-              setProjectMenu(null);
+              closeProjectMenu();
             }}
           />
           <div
@@ -790,7 +826,7 @@ export function ProjectsView({
                 role="menuitem"
                 className="ctx-menu-item"
                 onClick={() => {
-                  setProjectMenu(null);
+                  closeProjectMenu();
                   onActivateProject(menuProject.id);
                 }}
               >
@@ -803,28 +839,30 @@ export function ProjectsView({
               role="menuitem"
               className="ctx-menu-item"
               onClick={() => {
-                setProjectMenu(null);
+                closeProjectMenu();
                 setShareProjectId(menuProject.id);
               }}
             >
               {IC.share}
               <span>{menuProject.shareToken ? 'Manage share link' : 'Share project'}</span>
             </button>
-            <button
-              type="button"
-              role="menuitem"
-              className="ctx-menu-item is-danger"
-              disabled={!canDeleteProject}
-              onClick={() => {
-                setProjectMenu(null);
-                onDeleteProject(menuProject.id);
-              }}
-            >
-              {IC.trash}
-              <span>
-                {canDeleteProject ? 'Delete project' : 'Keep at least one project'}
-              </span>
-            </button>
+            {canDeleteProject && (
+              <button
+                type="button"
+                role="menuitem"
+                className={`ctx-menu-item ${
+                  confirmDeleteId === menuProject.id ? 'is-confirm' : 'is-danger'
+                }`}
+                onClick={() => requestDeleteProject(menuProject.id, true)}
+              >
+                {IC.trash}
+                <span>
+                  {confirmDeleteId === menuProject.id
+                    ? 'Click again to delete'
+                    : 'Delete project'}
+                </span>
+              </button>
+            )}
           </div>
         </>
       )}
@@ -836,27 +874,26 @@ export function ProjectsView({
             className="sheet-dim"
             onClick={() => {
               if (Date.now() - menuOpenedAtRef.current < 350) return;
-              setProjectMenu(null);
+              closeProjectMenu();
             }}
           />
           <div
-            className="sheet proj-action-sheet"
+            className="sheet"
             role="dialog"
             aria-modal="true"
             aria-label={`Actions for ${menuProject.title}`}
           >
-            <div className="sheet-grip" onClick={() => setProjectMenu(null)}>
+            <div className="sheet-grip" onClick={closeProjectMenu}>
               <div />
             </div>
             <div className="sheet-head">
               <div style={{ minWidth: 0 }}>
-                <div className="kicker">Project</div>
                 <div className="h2 proj-action-title">{menuProject.title}</div>
               </div>
               <button
                 type="button"
                 className="sheet-close"
-                onClick={() => setProjectMenu(null)}
+                onClick={closeProjectMenu}
                 aria-label="Close"
               >
                 {IC.close}
@@ -868,7 +905,7 @@ export function ProjectsView({
                   type="button"
                   className="proj-action-btn"
                   onClick={() => {
-                    setProjectMenu(null);
+                    closeProjectMenu();
                     onActivateProject(menuProject.id);
                   }}
                 >
@@ -880,34 +917,29 @@ export function ProjectsView({
                 type="button"
                 className="proj-action-btn"
                 onClick={() => {
-                  setProjectMenu(null);
+                  closeProjectMenu();
                   setShareProjectId(menuProject.id);
                 }}
               >
                 {IC.share}
                 <span>{menuProject.shareToken ? 'Manage share link' : 'Share project'}</span>
               </button>
-              <button
-                type="button"
-                className="proj-action-btn is-danger"
-                disabled={!canDeleteProject}
-                onClick={() => {
-                  setProjectMenu(null);
-                  onDeleteProject(menuProject.id);
-                }}
-              >
-                {IC.trash}
-                <span>
-                  {canDeleteProject ? 'Delete project' : 'Keep at least one project'}
-                </span>
-              </button>
-              <button
-                type="button"
-                className="proj-action-btn is-cancel"
-                onClick={() => setProjectMenu(null)}
-              >
-                Cancel
-              </button>
+              {canDeleteProject && (
+                <button
+                  type="button"
+                  className={`proj-action-btn ${
+                    confirmDeleteId === menuProject.id ? 'is-confirm' : 'is-danger'
+                  }`}
+                  onClick={() => requestDeleteProject(menuProject.id, true)}
+                >
+                  {IC.trash}
+                  <span>
+                    {confirmDeleteId === menuProject.id
+                      ? 'Tap again to delete'
+                      : 'Delete project'}
+                  </span>
+                </button>
+              )}
             </div>
           </div>
         </div>

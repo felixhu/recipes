@@ -52,33 +52,55 @@ export function RecipePickerSheet({
     };
   }, [query, filter]);
 
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
   return (
     <div className="sheet-root">
       <div className="sheet-dim" onClick={onClose} />
-      <div className="sheet as-drawer">
+      <div className="sheet as-drawer" role="dialog" aria-modal="true" aria-label="Add recipe">
         <div className="sheet-grip" onClick={onClose}>
           <div />
         </div>
         <div className="sheet-head">
           <div>
-            <div className="kicker">Library · 4,720 recipes</div>
             <div className="h2">Add recipe</div>
           </div>
-          <button className="sheet-close" onClick={onClose} aria-label="Close">
+          <button type="button" className="sheet-close" onClick={onClose} aria-label="Close">
             {IC.close}
           </button>
         </div>
 
         <div className="sheet-body">
-          <input
-            className="picker-search"
-            placeholder="Search dish, ingredient, or author…"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            autoFocus
-          />
+          <div className="picker-search-wrap">
+            <span className="picker-search-icon" aria-hidden="true">
+              {IC.search}
+            </span>
+            <input
+              className="picker-search"
+              placeholder="Search dish, ingredient, or author…"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              autoFocus
+            />
+            {query && (
+              <button
+                type="button"
+                className="picker-clear"
+                onClick={() => setQuery('')}
+                aria-label="Clear search"
+              >
+                {IC.close}
+              </button>
+            )}
+          </div>
 
-          <div className="controls-row" style={{ marginBottom: 14 }}>
+          <div className="controls-row picker-controls">
             <div className="seg">
               <button
                 type="button"
@@ -103,20 +125,27 @@ export function RecipePickerSheet({
               </button>
             </div>
             {loading && (
-              <span className="mono muted" style={{ fontSize: 11 }}>
-                Searching…
+              <span className="tool-status" style={{ marginBottom: 0 }}>
+                <span className="tool-status-dot" />
+                <span>Searching…</span>
               </span>
             )}
           </div>
 
-          {results.length === 0 && !loading ? (
+          {loading && results.length === 0 ? (
+            <div className="picker-list">
+              {[0, 1, 2, 3].map((i) => (
+                <div key={i} className="skel" style={{ height: 48, marginBottom: 10 }} />
+              ))}
+            </div>
+          ) : results.length === 0 ? (
             <div className="empty-msg">
               {filter === 'favorites'
                 ? 'No recipes rated 4+ stars yet.'
                 : 'No matching recipes found.'}
             </div>
           ) : (
-            <div className="chat-recipes" style={{ marginTop: 0 }}>
+            <div className="picker-list">
               {results.map((r) => {
                 const inSet = projectRecipeIds.includes(r.id);
                 const sub = [
@@ -129,7 +158,7 @@ export function RecipePickerSheet({
                 return (
                   <div
                     key={r.id}
-                    className="chat-rec-row"
+                    className="picker-row"
                     onClick={() => onOpenRecipe(r.id)}
                   >
                     <div style={{ minWidth: 0 }}>

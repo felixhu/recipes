@@ -142,19 +142,25 @@ export function ShareProjectSheet({
     }
   }
 
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
   return (
     <div className="sheet-root">
       <div className="sheet-dim" onClick={onClose} />
-      <div className="sheet as-drawer">
+      <div className="sheet as-drawer" role="dialog" aria-modal="true" aria-label="Share project">
         <div className="sheet-grip" onClick={onClose}>
           <div />
         </div>
         <div className="sheet-head">
           <div style={{ minWidth: 0 }}>
-            <div className="kicker">Share project</div>
-            <div className="h2" style={{ marginTop: 2 }}>
-              {project.title}
-            </div>
+            <div className="kicker">Share</div>
+            <div className="h2">{project.title}</div>
           </div>
           <button type="button" className="sheet-close" onClick={onClose} aria-label="Close">
             {IC.close}
@@ -163,15 +169,15 @@ export function ShareProjectSheet({
 
         <div className="sheet-body">
           <p className="share-lead">
-            Anyone with this link can open just this project&apos;s <strong>Cook</strong> and{' '}
-            <strong>Shopping</strong> tabs without signing in.
+            Anyone with this link can view <strong>Cook</strong> and <strong>Shopping</strong> for
+            this project without signing in.
           </p>
 
           {busy === 'create' && !token ? (
             <div className="skel" style={{ height: 48, marginTop: 14 }} />
           ) : token ? (
             <>
-              <div className="share-url-box">
+              <div className="share-url-row">
                 <input
                   className="share-url-input"
                   value={shareUrl}
@@ -179,25 +185,22 @@ export function ShareProjectSheet({
                   onFocus={(e) => e.currentTarget.select()}
                   aria-label="Share link"
                 />
-              </div>
-
-              <div className="share-primary-actions">
                 <button
                   type="button"
-                  className="btn-small primary"
-                  style={{ padding: '9px 14px', fontSize: 11.5 }}
+                  className="btn-small primary lg"
                   onClick={handleCopy}
                   disabled={busy !== null}
                 >
                   {copied ? IC.check : IC.copy}
-                  <span>{copied ? 'Copied' : 'Copy link'}</span>
+                  <span>{copied ? 'Copied' : 'Copy'}</span>
                 </button>
+              </div>
 
+              <div className="share-primary-actions">
                 {canNativeShare && (
                   <button
                     type="button"
-                    className="btn-small"
-                    style={{ padding: '9px 14px', fontSize: 11.5 }}
+                    className="btn-small lg"
                     onClick={handleNativeShare}
                     disabled={busy !== null}
                   >
@@ -218,13 +221,13 @@ export function ShareProjectSheet({
               </div>
 
               <ul className="share-notes">
-                <li>Shopping checkoffs, added items, and cook step progress sync live with your project.</li>
-                <li>Kitchen timers stay local to each viewer&apos;s device.</li>
-                <li>Other projects, planning chat, and your personal recipe notes stay private.</li>
+                <li>Shopping checkoffs and cook progress sync live.</li>
+                <li>Timers stay local to each device.</li>
+                <li>Other projects, chat, and notes stay private.</li>
               </ul>
 
               <div className="share-manage">
-                <div className="kicker" style={{ marginBottom: 10 }}>
+                <div className="section-label" style={{ marginTop: 0 }}>
                   Link access
                 </div>
                 <div className="share-manage-row">
@@ -239,15 +242,12 @@ export function ShareProjectSheet({
                   </button>
                   <button
                     type="button"
-                    className="link-btn"
+                    className="link-btn is-danger"
                     onClick={handleRevoke}
                     disabled={busy !== null}
                   >
                     {busy === 'revoke' ? 'Revoking…' : 'Revoke link'}
                   </button>
-                </div>
-                <div className="card-meta" style={{ marginTop: 8 }}>
-                  Resetting generates a new URL and immediately invalidates the previous link.
                 </div>
               </div>
             </>

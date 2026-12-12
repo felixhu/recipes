@@ -38,18 +38,51 @@ export function SharedProjectApp({
     (rec: RecipeDetail, scopedProjectId?: string | null) => {
       setRecipeCache((prev) => ({
         ...prev,
-        [recipeCacheKey(rec.id, scopedProjectId ?? project.id)]: rec,
+        [recipeCacheKey(rec.id, scopedProjectId ?? null)]: rec,
       }));
     },
-    [project.id],
+    [],
   );
   const [recipeSheet, setRecipeSheet] = useState<{
     recipeId: number;
     focusStepIdx: number | null;
   } | null>(null);
   const [timerSheetOpen, setTimerSheetOpen] = useState(false);
+  const [cookJumpTarget, setCookJumpTarget] = useState<{
+    recipeId: number;
+    focusStepIdx: number | null;
+    seq: number;
+  } | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    const mq = window.matchMedia('(min-width: 860px)');
+    const onChange = (e: MediaQueryListEvent) => {
+      if (e.matches && tab === 'cook') setRecipeSheet(null);
+    };
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, [tab]);
+
+  useEffect(() => {
+    if (!recipeSheet || timerSheetOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        setRecipeSheet(null);
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [recipeSheet, timerSheetOpen]);
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
@@ -84,10 +117,12 @@ export function SharedProjectApp({
       {/* Desktop / Tablet Left Sidebar */}
       <aside className="app-sidebar">
         <div className="sidebar-brand">
-          <div className="kicker">Shared project</div>
-          <div className="sidebar-title">{project.title}</div>
-          <div className="card-meta" style={{ marginTop: 4 }}>
-            {project.recipes.length}{' '}
+          <div className="sidebar-wordmark">
+            <span className="sidebar-mark" aria-hidden="true">K</span>
+            <div className="sidebar-title">Kitchen</div>
+          </div>
+          <div className="card-meta">
+            Shared · {project.recipes.length}{' '}
             {project.recipes.length === 1 ? 'recipe' : 'recipes'}
           </div>
         </div>
@@ -122,19 +157,17 @@ export function SharedProjectApp({
           onDelete={deleteTimer}
         />
 
-        <div className="sidebar-footer">
-          <button
-            type="button"
-            className="link-btn"
-            style={{ color: 'var(--ink-faint)' }}
-            onClick={() => setTimerSheetOpen(true)}
-          >
-            Timers{timers.length ? ` (${timers.length})` : ''}
-          </button>
-          <span className="mono muted" style={{ fontSize: 10.5 }}>
-            Kitchen
-          </span>
-        </div>
+        {timers.length === 0 && (
+          <div className="sidebar-footer">
+            <button
+              type="button"
+              className="link-btn"
+              onClick={() => setTimerSheetOpen(true)}
+            >
+              Timers
+            </button>
+          </div>
+        )}
       </aside>
 
       {/* Main Content Area */}
@@ -142,6 +175,7 @@ export function SharedProjectApp({
         {tab === 'cook' && (
           <CookView
             activeProjectId={project.id}
+            projectTitle={project.title}
             activeProjectRecipeIds={project.recipeIds}
             activeProjectRecipes={project.recipes}
             initialData={cookData}
@@ -152,6 +186,8 @@ export function SharedProjectApp({
             timers={timers}
             nowMs={nowMs}
             onStartTimer={startTimer}
+            onOpenTimers={() => setTimerSheetOpen(true)}
+            jumpTarget={cookJumpTarget}
             onOpenRecipeMobile={(rid, stepIdx) =>
               setRecipeSheet({ recipeId: rid, focusStepIdx: stepIdx ?? null })
             }
@@ -202,7 +238,7 @@ export function SharedProjectApp({
       {recipeSheet && (
         <div className="sheet-root">
           <div className="sheet-dim" onClick={() => setRecipeSheet(null)} />
-          <div className="sheet as-drawer">
+          <div className="sheet as-drawer" role="dialog" aria-modal="true" aria-label="Recipe">
             <div className="sheet-grip" onClick={() => setRecipeSheet(null)}>
               <div />
             </div>
@@ -247,6 +283,10 @@ export function SharedProjectApp({
           onStartPreset={(label, sec) => startTimer({ label, sec })}
           onJumpToRecipe={(rid, stepIdx) => {
             setTimerSheetOpen(false);
+            if (tab === 'cook' && typeof window !== 'undefined' && window.innerWidth >= 860) {
+              setCookJumpTarget({ recipeId: rid, focusStepIdx: stepIdx, seq: Date.now() });
+              return;
+            }
             setRecipeSheet({ recipeId: rid, focusStepIdx: stepIdx });
           }}
         />

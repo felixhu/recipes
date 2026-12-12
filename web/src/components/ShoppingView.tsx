@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { IC } from '@/components/Icons';
 import { ShoppingSettingsSheet } from '@/components/ShoppingSettingsSheet';
 import {
@@ -56,11 +56,31 @@ export function ShoppingView({
     reason: 'unsupported_host' | 'too_long' | 'popup_blocked';
   } | null>(null);
 
+  const loadSeqRef = useRef(0);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!handoff) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setHandoff(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [handoff]);
+
   const apiBase = shareToken
     ? `/api/share/${encodeURIComponent(shareToken)}/shopping`
     : '/api/shopping';
 
   const load = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
     try {
       const url = shareToken
         ? apiBase
@@ -68,11 +88,13 @@ export function ShoppingView({
       const res = await fetch(url, {
         cache: 'no-store',
       });
-      if (res.ok) {
+      if (res.ok && mountedRef.current && seq === loadSeqRef.current) {
         setData(await res.json());
       }
     } finally {
-      setLoading(false);
+      if (mountedRef.current && seq === loadSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [activeProjectId, apiBase, shareToken]);
 
@@ -109,6 +131,9 @@ export function ShoppingView({
   async function toggleItem(item: ShoppingLineItem) {
     if (!data) return;
     const nextChecked = !item.checked;
+    if (hideChecked && nextChecked) {
+      onToast(`Checked off · ${item.name}`);
+    }
     setData({
       ...data,
       items: data.items.map((x) => (x.key === item.key ? { ...x, checked: nextChecked } : x)),
@@ -200,11 +225,12 @@ export function ShoppingView({
   if (loading && !data) {
     return (
       <div className="screen">
-        <div className="kicker">Shopping</div>
-        <div className="skel" style={{ height: 32, width: 220, margin: '8px 0 22px' }} />
-        {[0, 1, 2, 3, 4, 5].map((i) => (
-          <div key={i} className="skel" style={{ height: 36, marginBottom: 10 }} />
-        ))}
+        <div className="shop-screen-inner">
+          <div className="skel" style={{ height: 32, width: 220, margin: '4px 0 22px' }} />
+          {[0, 1, 2, 3, 4, 5].map((i) => (
+            <div key={i} className="skel" style={{ height: 38, marginBottom: 10 }} />
+          ))}
+        </div>
       </div>
     );
   }
@@ -212,8 +238,9 @@ export function ShoppingView({
   if (!data) {
     return (
       <div className="screen">
-        <div className="kicker">Shopping</div>
-        <div className="empty-msg">Could not load shopping list.</div>
+        <div className="shop-screen-inner">
+          <div className="empty-msg">Could not load shopping list.</div>
+        </div>
       </div>
     );
   }
@@ -269,107 +296,124 @@ export function ShoppingView({
 
   return (
     <div className="screen">
-      <div className="kicker">Shopping</div>
+      <div className="shop-screen-inner">
       <div className="head-bar">
-        <h1 className="h1" style={{ marginBottom: 14 }}>{data.projectTitle}</h1>
-        <div className="shop-head-right">
-          <span className="mono muted" style={{ fontSize: 12, flex: 'none' }}>
-            {left} left
-          </span>
-          {!shareToken && (
+        <div>
+          <h1 className="h1">{data.projectTitle}</h1>
+          {all.length > 0 && (
+            <div className="shop-count mono muted">
+              {left} of {all.length} left
+            </div>
+          )}
+        </div>
+        {!shareToken && (
+          <div className="head-bar-actions">
             <button
               type="button"
-              className="btn-small"
+              className="btn-small ghost"
               onClick={() => setSettingsOpen(true)}
               title="Stores, organic & preferred brands"
+              aria-label="Shopping settings"
             >
               {IC.settings}
-              <span>Settings</span>
             </button>
-          )}
-        </div>
+            {all.length > 0 && (
+              <button
+                type="button"
+                className="btn-small primary"
+                disabled={!settings || left === 0}
+                onClick={handleLaunchInstacart}
+                title={`Open ${settings ? AGENT_LABELS[settings.agentHost] : 'ChatGPT'} with ${left} unchecked items`}
+              >
+                Instacart {IC.external}
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
-      <div className="controls-row">
-        <div className="seg">
-          <button
-            type="button"
-            className={shopView === 'aisle' ? 'is-on' : ''}
-            onClick={() => setShopView('aisle')}
-          >
-            By aisle
-          </button>
-          <button
-            type="button"
-            className={shopView === 'recipe' ? 'is-on' : ''}
-            onClick={() => setShopView('recipe')}
-          >
-            By recipe
-          </button>
-        </div>
-
-        <div className="shop-controls-right">
-          <button
-            type="button"
-            className="link-btn"
-            onClick={() => setHideChecked((v) => !v)}
-          >
-            {hideChecked ? 'Show done' : 'Hide done'}
-          </button>
-
-          {!shareToken && all.length > 0 && (
+      {all.length > 0 && (
+        <div className="controls-row is-sticky">
+          <div className="seg">
             <button
               type="button"
-              className="btn-small primary"
-              disabled={!settings || left === 0}
-              onClick={handleLaunchInstacart}
-              title={`Open ${settings ? AGENT_LABELS[settings.agentHost] : 'ChatGPT'} with ${left} unchecked items`}
+              className={shopView === 'aisle' ? 'is-on' : ''}
+              onClick={() => setShopView('aisle')}
             >
-              Instacart {IC.external}
+              By aisle
             </button>
-          )}
+            <button
+              type="button"
+              className={shopView === 'recipe' ? 'is-on' : ''}
+              onClick={() => setShopView('recipe')}
+            >
+              By recipe
+            </button>
+          </div>
+
+          <div className="shop-controls-right">
+            {(left < all.length || hideChecked) && (
+              <button
+                type="button"
+                className={`btn-small ${hideChecked ? 'yellow' : ''}`}
+                onClick={() => setHideChecked((v) => !v)}
+              >
+                {hideChecked ? 'Show done' : 'Hide done'}
+              </button>
+            )}
+          </div>
         </div>
-      </div>
+      )}
 
       {all.length === 0 ? (
         <div className="empty-msg">
           {shareToken
-            ? `No recipes in ${data.projectTitle} yet.`
-            : `No recipes in ${data.projectTitle} yet. Add dishes in Projects to build your grocery list.`}
+            ? 'No recipes in this project yet.'
+            : 'Add recipes in Projects to build a grocery list.'}
         </div>
       ) : groups.length === 0 ? (
         <div className="empty-msg">Everything checked off.</div>
       ) : (
         <div className="shop-grid">
-          {groups.map((g) => (
-            <div key={g.title} className="shop-group">
-              <div className="shop-group-title">
-                <span>{g.title}</span>
-                {g.recipeId && (
-                  <button
-                    type="button"
-                    className="link-btn"
-                    style={{ fontSize: 10.5 }}
-                    onClick={() => onOpenRecipe(g.recipeId!)}
-                  >
-                    Recipe
-                  </button>
-                )}
-              </div>
+          {groups.map((g) => {
+            const groupLeft = g.items.filter(({ item }) => !item.checked).length;
+            const groupDone = groupLeft === 0;
+            return (
+              <div key={g.title} className={`shop-group ${groupDone ? 'is-complete' : ''}`}>
+                <div className="shop-group-title">
+                  <span className="shop-group-name">
+                    <span>{g.title}</span>
+                    <span className="shop-group-count mono">
+                      {groupDone
+                        ? '✓'
+                        : groupLeft === g.items.length
+                        ? g.items.length
+                        : `${groupLeft}/${g.items.length}`}
+                    </span>
+                  </span>
+                  {g.recipeId && (
+                    <button
+                      type="button"
+                      className="link-btn"
+                      onClick={() => onOpenRecipe(g.recipeId!)}
+                    >
+                      Recipe
+                    </button>
+                  )}
+                </div>
 
-              {g.items.map(({ item, rawOverride }) => {
-                const uniqueRecipeBadges = Array.from(
-                  new Map(item.sources.map((s) => [s.recipeId, s])).values(),
-                );
-                return (
-                  <div
+                {g.items.map(({ item, rawOverride }) => (
+                  <button
                     key={`${g.title}-${item.key}`}
+                    type="button"
+                    role="checkbox"
+                    aria-checked={item.checked}
                     className={`shop-row ${item.checked ? 'checked' : ''}`}
                     onClick={() => toggleItem(item)}
                   >
-                    <div className={`check-box ${item.checked ? 'is-checked' : ''}`}>
+                    <span className={`check-box ${item.checked ? 'is-checked' : ''}`} aria-hidden="true">
                       {item.checked ? IC.check : null}
-                    </div>
+                    </span>
                     <div className="shop-text">
                       <div className="shop-name">
                         {rawOverride ? (
@@ -385,32 +429,16 @@ export function ShoppingView({
                             )}
                           </>
                         )}
-                        {item.isStaple && <span className="staple-pill">Staple</span>}
                         {item.preferredBrand && (
-                          <span className="staple-pill">{item.preferredBrand}</span>
+                          <span className="shop-detail"> · {item.preferredBrand}</span>
                         )}
                       </div>
-                      {shopView === 'aisle' && uniqueRecipeBadges.length > 0 && (
-                        <button
-                          type="button"
-                          className="shop-from shop-from-btn"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onOpenRecipe(uniqueRecipeBadges[0].recipeId);
-                          }}
-                          title={uniqueRecipeBadges.map((s) => s.recipeShort).join(', ')}
-                        >
-                          {uniqueRecipeBadges.length === 1
-                            ? uniqueRecipeBadges[0].recipeShort
-                            : `${uniqueRecipeBadges[0].recipeShort} +${uniqueRecipeBadges.length - 1}`}
-                        </button>
-                      )}
                     </div>
-                  </div>
-                );
-              })}
-            </div>
-          ))}
+                  </button>
+                ))}
+              </div>
+            );
+          })}
         </div>
       )}
 
@@ -437,16 +465,13 @@ export function ShoppingView({
       {handoff && (
         <div className="sheet-root">
           <div className="sheet-dim" onClick={() => setHandoff(null)} />
-          <div className="sheet as-drawer">
+          <div className="sheet as-drawer" role="dialog" aria-modal="true" aria-label="Instacart handoff">
             <div className="sheet-grip" onClick={() => setHandoff(null)}>
               <div />
             </div>
             <div className="sheet-head">
-              <div>
-                <div className="kicker">Instacart via {handoff.hostLabel}</div>
-                <div className="h2">
-                  {handoff.itemCount} {handoff.itemCount === 1 ? 'item' : 'items'} ready
-                </div>
+              <div className="h2">
+                {handoff.itemCount} {handoff.itemCount === 1 ? 'item' : 'items'} for {handoff.hostLabel}
               </div>
               <button
                 type="button"
@@ -458,21 +483,13 @@ export function ShoppingView({
               </button>
             </div>
             <div className="sheet-body">
-              <div className="handoff-box" style={{ marginTop: 0 }}>
+              <div className="handoff-box">
                 <div className="handoff-note">
                   {handoff.reason === 'popup_blocked'
-                    ? `Your browser blocked the pop-up. Tap below to open ${handoff.hostLabel} with your list pre-filled.`
-                    : handoff.reason === 'unsupported_host'
-                    ? `${handoff.hostLabel} doesn't support pre-filled URLs. ${
-                        handoff.copied
-                          ? 'Your prompt is copied — open below and paste it in.'
-                          : 'Copy the prompt below, then open and paste it in.'
-                      }`
-                    : `This ${handoff.itemCount}-item list is too long for a URL. ${
-                        handoff.copied
-                          ? `Your prompt is copied — open ${handoff.hostLabel} and paste it in.`
-                          : `Copy the prompt below, then open ${handoff.hostLabel} and paste it in.`
-                      }`}
+                    ? `Pop-up blocked. Tap below to open ${handoff.hostLabel}.`
+                    : handoff.copied
+                    ? `Prompt copied — open ${handoff.hostLabel} and paste.`
+                    : `Copy the prompt below, then paste it into ${handoff.hostLabel}.`}
                 </div>
                 <div className="handoff-links">
                   <a
@@ -496,9 +513,10 @@ export function ShoppingView({
                     {IC.copy} {handoff.copied ? 'Copied' : 'Copy prompt'}
                   </button>
                 </div>
-                <pre className="handoff-pre" style={{ maxHeight: 280 }}>
-                  {handoff.prompt}
-                </pre>
+                <details className="handoff-details" open={!handoff.copied}>
+                  <summary>View prompt</summary>
+                  <pre className="handoff-pre">{handoff.prompt}</pre>
+                </details>
               </div>
             </div>
           </div>
@@ -514,6 +532,7 @@ export function ShoppingView({
           onToast={onToast}
         />
       )}
+      </div>
     </div>
   );
 }

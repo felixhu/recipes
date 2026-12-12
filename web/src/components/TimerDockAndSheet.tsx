@@ -1,5 +1,6 @@
 'use client';
 
+import { useEffect, useRef, useState } from 'react';
 import { IC } from '@/components/Icons';
 import { getRemainingSec } from '@/components/useTimers';
 import { fmtClock } from '@/lib/format';
@@ -25,6 +26,7 @@ export function TimerDock({
   if (!timers.length) return null;
 
   const ring = timers.find((t) => t.status === 'done');
+  const ringingCount = timers.filter((t) => t.status === 'done').length;
   const next =
     ring ||
     timers
@@ -36,25 +38,27 @@ export function TimerDock({
   if (ring) {
     return (
       <div className={`timer-dock-wrap ${inSidebar ? 'in-sidebar' : ''}`}>
-        <div className="timer-dock is-ringing" onClick={onOpenSheet} role="button" tabIndex={0}>
-          <div className="timer-dock-left">
+        <div className="timer-dock is-ringing" role="alert">
+          <button type="button" className="timer-dock-left" onClick={onOpenSheet}>
             <span className="live-dot" />
             <span className="timer-dock-label">{ring.label} · Done</span>
-          </div>
-          <div
-            className="timer-dock-right"
-            onClick={(e) => e.stopPropagation()}
-          >
+            {more > 0 && (
+              <span className="timer-more">
+                {ringingCount > 1 ? `+${ringingCount - 1} done` : `+${more}`}
+              </span>
+            )}
+          </button>
+          <div className="timer-dock-ring-actions">
             <button
               type="button"
-              className="btn-small"
+              className="timer-ring-btn"
               onClick={() => onAddMinutes(ring.id, 2)}
             >
-              +2m
+              +2 min
             </button>
             <button
               type="button"
-              className="btn-small ink"
+              className="timer-ring-btn is-dismiss"
               onClick={() => onDelete(ring.id)}
             >
               Dismiss
@@ -69,23 +73,25 @@ export function TimerDock({
 
   return (
     <div className={`timer-dock-wrap ${inSidebar ? 'in-sidebar' : ''}`}>
-      <div className="timer-dock" onClick={onOpenSheet} role="button" tabIndex={0}>
-        <div className="timer-dock-left">
+      <button type="button" className="timer-dock" onClick={onOpenSheet}>
+        <span className="timer-dock-left">
           <span
             className="live-dot"
             style={
               next.status === 'running'
                 ? undefined
-                : { background: 'var(--yellow)', animation: 'none' }
+                : { background: '#e8b866', animation: 'none' }
             }
           />
           <span className="timer-dock-label">{next.label}</span>
-        </div>
-        <div className="timer-dock-right">
-          <span className="timer-dock-clock">{fmtClock(rem)}</span>
+        </span>
+        <span className="timer-dock-right">
+          <span className="timer-dock-clock" suppressHydrationWarning>
+            {fmtClock(rem)}
+          </span>
           {more > 0 && <span className="timer-more">+{more}</span>}
-        </div>
-      </div>
+        </span>
+      </button>
     </div>
   );
 }
@@ -111,6 +117,27 @@ export function TimerSheet({
   onStartPreset,
   onJumpToRecipe,
 }: TimerSheetProps) {
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [customMinutes, setCustomMinutes] = useState('');
+  const confirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const customInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+      if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current);
+    };
+  }, [onClose]);
+
   const fmtEnd = (sec: number) => {
     const d = new Date(nowMs + sec * 1000);
     const h = d.getHours();
@@ -118,24 +145,63 @@ export function TimerSheet({
     return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h >= 12 ? 'PM' : 'AM'}`;
   };
 
+  function uniqueLabel(base: string): string {
+    const existing = new Set(timers.map((t) => t.label));
+    if (!existing.has(base)) return base;
+    let n = 2;
+    while (existing.has(`${base} #${n}`)) n++;
+    return `${base} #${n}`;
+  }
+
+  const parsedCustom = customMinutes.trim() ? Number(customMinutes) : NaN;
+  const roundedCustom = Number.isFinite(parsedCustom) ? Math.round(parsedCustom) : NaN;
+  const customValid = Number.isFinite(roundedCustom) && roundedCustom >= 1 && roundedCustom <= 720;
+  const customTooHigh = Number.isFinite(roundedCustom) && roundedCustom > 720;
+
+  function handlePreset(min: number) {
+    onStartPreset(uniqueLabel(`${min} min timer`), min * 60);
+    bodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function handleCustomSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!customValid) return;
+    onStartPreset(uniqueLabel(`${roundedCustom} min timer`), roundedCustom * 60);
+    setCustomMinutes('');
+    customInputRef.current?.blur();
+    bodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function handleRequestDelete(id: string) {
+    if (confirmDeleteId === id) {
+      if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current);
+      setConfirmDeleteId(null);
+      onDelete(id);
+      return;
+    }
+    setConfirmDeleteId(id);
+    if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current);
+    confirmTimerRef.current = setTimeout(() => setConfirmDeleteId(null), 3500);
+  }
+
   return (
     <div className="sheet-root">
       <div className="sheet-dim" onClick={onClose} />
-      <div className="sheet as-drawer">
+      <div className="sheet as-drawer" role="dialog" aria-modal="true" aria-label="Timers">
         <div className="sheet-grip" onClick={onClose}>
           <div />
         </div>
         <div className="sheet-head">
           <div className="h2">Timers</div>
-          <button className="sheet-close" onClick={onClose} aria-label="Close">
+          <button type="button" className="sheet-close" onClick={onClose} aria-label="Close">
             {IC.close}
           </button>
         </div>
 
-        <div className="sheet-body">
+        <div className="sheet-body" ref={bodyRef}>
           {timers.length === 0 ? (
             <div className="empty-msg" style={{ padding: '4px 0 8px' }}>
-              No running timers. Tap any cook time on the timesheet, inside a recipe, or start one below.
+              No active timers.
             </div>
           ) : (
             <div className="timer-list">
@@ -153,6 +219,7 @@ export function TimerSheet({
                   : isPaused
                   ? 'Paused'
                   : `Ends ${fmtEnd(rem)}`;
+                const confirming = confirmDeleteId === t.id;
 
                 return (
                   <div key={t.id} className={`timer-card ${cls}`}>
@@ -169,27 +236,42 @@ export function TimerSheet({
                       ) : (
                         <div className="timer-card-title static">{t.label}</div>
                       )}
-                      <button
-                        type="button"
-                        className="timer-del-btn"
-                        onClick={() => onDelete(t.id)}
-                        aria-label="Cancel timer"
-                      >
-                        {IC.close}
-                      </button>
+                      {!isDone && (
+                        confirming ? (
+                          <button
+                            type="button"
+                            className="btn-small primary"
+                            onClick={() => handleRequestDelete(t.id)}
+                          >
+                            Cancel?
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="timer-del-btn"
+                            onClick={() => handleRequestDelete(t.id)}
+                            aria-label="Cancel timer"
+                          >
+                            {IC.close}
+                          </button>
+                        )
+                      )}
                     </div>
 
                     <div className="timer-readout">
-                      <div className="timer-big">{isDone ? '00:00' : fmtClock(rem)}</div>
-                      <span className="timer-status-txt">{statusTxt}</span>
+                      <div className="timer-big" suppressHydrationWarning>
+                        {isDone ? '00:00' : fmtClock(rem)}
+                      </div>
+                      <span className="timer-status-txt" suppressHydrationWarning>
+                        {statusTxt}
+                      </span>
                     </div>
 
-                    <div className="timer-bar-track">
-                      <div
-                        className="timer-bar-fill"
-                        style={{ width: `${isDone ? 100 : pct}%` }}
-                      />
-                    </div>
+                    {!isDone && (
+                      <div className="timer-bar-track">
+                        <div className="timer-bar-fill" style={{ width: `${pct}%` }} />
+                      </div>
+                    )}
 
                     <div className="timer-card-foot">
                       {isDone ? (
@@ -205,7 +287,6 @@ export function TimerSheet({
                             <button
                               type="button"
                               className="nudge-btn"
-                              style={{ borderColor: 'var(--ink)', color: 'var(--ink)' }}
                               onClick={() => onAddMinutes(t.id, 2)}
                             >
                               +2 min
@@ -249,35 +330,42 @@ export function TimerSheet({
           <div className="new-timer-section">
             <span className="kicker">Start new timer</span>
             <div className="preset-grid">
-              <button
-                type="button"
-                className="preset-btn"
-                onClick={() => onStartPreset('5 min timer', 300)}
-              >
-                5 min
-              </button>
-              <button
-                type="button"
-                className="preset-btn"
-                onClick={() => onStartPreset('10 min timer', 600)}
-              >
-                10 min
-              </button>
-              <button
-                type="button"
-                className="preset-btn"
-                onClick={() => onStartPreset('15 min timer', 900)}
-              >
-                15 min
-              </button>
-              <button
-                type="button"
-                className="preset-btn"
-                onClick={() => onStartPreset('30 min timer', 1800)}
-              >
-                30 min
-              </button>
+              {[5, 10, 15, 30].map((min) => (
+                <button
+                  key={min}
+                  type="button"
+                  className="preset-btn"
+                  onClick={() => handlePreset(min)}
+                >
+                  {min} min
+                </button>
+              ))}
             </div>
+            <form className="timer-custom-form" onSubmit={handleCustomSubmit}>
+              <input
+                ref={customInputRef}
+                type="number"
+                min={1}
+                max={720}
+                inputMode="numeric"
+                className="timer-custom-input mono"
+                placeholder="Custom minutes…"
+                value={customMinutes}
+                onChange={(e) => setCustomMinutes(e.target.value)}
+              />
+              <button
+                type="submit"
+                className="btn-small primary"
+                disabled={!customValid}
+              >
+                Start
+              </button>
+            </form>
+            {customTooHigh && (
+              <div className="card-meta" style={{ marginTop: 6 }}>
+                Max 720 min (12h)
+              </div>
+            )}
           </div>
         </div>
       </div>
