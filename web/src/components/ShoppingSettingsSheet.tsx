@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { AutoGrowTextarea } from '@/components/AutoGrowTextarea';
 import { IC } from '@/components/Icons';
 import type { BrandPreference, ShoppingSettings, VettedStore } from '@/lib/types';
 
@@ -321,13 +322,14 @@ export function ShoppingSettingsSheet({
             </div>
 
             {draft.preferOrganic && (
-              <input
+              <AutoGrowTextarea
                 className="pref-input pref-specialty-input"
+                rows={1}
                 value={draft.organicNotes}
                 onChange={(e) =>
                   setDraft((prev) => ({ ...prev, organicNotes: e.target.value }))
                 }
-                placeholder="Organic guidance (e.g. organic produce, pasture-raised eggs)"
+                placeholder="Organic guidance (produce, eggs…)"
               />
             )}
 
@@ -402,18 +404,22 @@ export function ShoppingSettingsSheet({
                 <div className="pref-add-grid">
                   <input
                     className="pref-input-sm"
-                    placeholder="Category (e.g. Canned Tomatoes, Olive Oil)"
+                    placeholder="Category (e.g. Tomatoes, Olive Oil)"
                     value={newCategory}
                     onChange={(e) => setNewCategory(e.target.value)}
                   />
-                  <input
+                  <AutoGrowTextarea
                     className="pref-input-sm"
+                    rows={1}
                     placeholder="Brands, comma-separated"
                     value={newBrandsText}
-                    onChange={(e) => setNewBrandsText(e.target.value)}
+                    onChange={(e) =>
+                      setNewBrandsText(e.target.value.replace(/[\r\n]+/g, ' '))
+                    }
                   />
-                  <input
+                  <AutoGrowTextarea
                     className="pref-input-sm"
+                    rows={1}
                     placeholder="Optional note"
                     value={newBrandNotes}
                     onChange={(e) => setNewBrandNotes(e.target.value)}
@@ -533,9 +539,10 @@ export function ShoppingSettingsSheet({
                     value={newStoreName}
                     onChange={(e) => setNewStoreName(e.target.value)}
                   />
-                  <input
+                  <AutoGrowTextarea
                     className="pref-input-sm"
-                    placeholder="Best for (e.g. organic produce, seafood)"
+                    rows={1}
+                    placeholder="Best for (produce, seafood…)"
                     value={newStoreSpecialty}
                     onChange={(e) => setNewStoreSpecialty(e.target.value)}
                   />
@@ -660,13 +667,14 @@ export function ShoppingSettingsSheet({
                           </button>
                         </div>
 
-                        <input
+                        <AutoGrowTextarea
                           className="pref-input-sm pref-specialty-input"
+                          rows={1}
                           value={store.specialty}
                           onChange={(e) =>
                             updateStore(store.id, { specialty: e.target.value })
                           }
-                          placeholder="Specialty / strengths…"
+                          placeholder="Specialty or strengths…"
                         />
                       </>
                     )}

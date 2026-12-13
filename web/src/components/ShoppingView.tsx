@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AutoGrowTextarea } from '@/components/AutoGrowTextarea';
 import { IC } from '@/components/Icons';
 import { ShoppingSettingsSheet } from '@/components/ShoppingSettingsSheet';
 import {
@@ -443,11 +444,12 @@ export function ShoppingView({
       )}
 
       <div className="add-item-row">
-        <input
+        <AutoGrowTextarea
           className="add-item-input"
+          rows={1}
           placeholder="+ Add item…"
           value={newItem}
-          onChange={(e) => setNewItem(e.target.value)}
+          onChange={(e) => setNewItem(e.target.value.replace(/[\r\n]+/g, ' '))}
           onKeyDown={(e) => {
             if (e.key === 'Enter') {
               e.preventDefault();

@@ -1,10 +1,17 @@
 'use client';
 
 import { Fragment, useEffect, useRef, useState } from 'react';
+import { AutoGrowTextarea } from '@/components/AutoGrowTextarea';
 import { IC } from '@/components/Icons';
+import { RecipeChatPanel } from '@/components/RecipeChatPanel';
 import { getRemainingSec } from '@/components/useTimers';
 import { fmtClock, fmtMinutes, formatSourceLabel } from '@/lib/format';
-import type { KitchenTimer, RecipeDetail, StepTimerAnnotation } from '@/lib/types';
+import type {
+  KitchenTimer,
+  RecipeChatMessage,
+  RecipeDetail,
+  StepTimerAnnotation,
+} from '@/lib/types';
 
 interface RecipeViewProps {
   recipeId: number;
@@ -136,11 +143,15 @@ export function RecipeView({
     typeof inProject === 'boolean' ? inProject : activeProjectRecipeIds.includes(recipeId);
   const scopedProjectId = projectId && isInProject ? projectId : null;
   const canAdjust = Boolean(scopedProjectId && !readOnly && !shareToken);
+  const canChat = Boolean(!readOnly && !shareToken);
 
   const initialCached = cachedRecipe && cachedRecipe.id === recipeId ? cachedRecipe : null;
   const [recipe, setRecipe] = useState<RecipeDetail | null>(initialCached);
   const [loading, setLoading] = useState(!initialCached);
   const [notesOpen, setNotesOpen] = useState(false);
+  const [chatOpen, setChatOpen] = useState(false);
+  const [chatMessages, setChatMessages] = useState<RecipeChatMessage[]>([]);
+  const [loadingChat, setLoadingChat] = useState(false);
   const [commentText, setCommentText] = useState('');
   const [savingNote, setSavingNote] = useState(false);
   const [adjustOpen, setAdjustOpen] = useState(false);
@@ -170,6 +181,7 @@ export function RecipeView({
     let cancelled = false;
     setNotesOpen(false);
     setAdjustOpen(false);
+    setChatOpen(false);
     setAdjustError(null);
     setShowingOriginal(false);
     setConfirmReset(false);
@@ -263,6 +275,34 @@ export function RecipeView({
       setLoading(false);
     }
   }, [cachedRecipe, recipeId]);
+
+  // Preload saved chat history for this recipe so Chat opens immediately
+  useEffect(() => {
+    if (!canChat) {
+      setChatMessages([]);
+      setLoadingChat(false);
+      return;
+    }
+    let cancelled = false;
+    setChatMessages([]);
+    setLoadingChat(true);
+    fetch(`/api/recipes/${recipeId}/chat`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!cancelled && Array.isArray(data?.messages)) {
+          setChatMessages(data.messages);
+        }
+      })
+      .catch(() => {
+        // ignore
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingChat(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [recipeId, canChat]);
 
   // Focus prompt textarea when Adjust panel opens
   useEffect(() => {
@@ -562,7 +602,7 @@ export function RecipeView({
             </button>
           )}
         </div>
-        {(canAdjust || !readOnly) && (
+        {(canAdjust || !readOnly || canChat) && (
           <div className="sheet-head-actions">
             {canAdjust && (
               <button
@@ -571,6 +611,7 @@ export function RecipeView({
                 onClick={() => {
                   setAdjustOpen((v) => !v);
                   setNotesOpen(false);
+                  setChatOpen(false);
                   setAdjustError(null);
                 }}
                 title="Adjust ratios, ingredients, or method for this project"
@@ -586,6 +627,7 @@ export function RecipeView({
                 onClick={() => {
                   setNotesOpen((v) => !v);
                   setAdjustOpen(false);
+                  setChatOpen(false);
                 }}
                 title="Notes & star rating"
               >
@@ -593,6 +635,24 @@ export function RecipeView({
                 <span>Notes</span>
                 {activeRecipe.feedback.length > 0 && (
                   <span className="badge-count">{activeRecipe.feedback.length}</span>
+                )}
+              </button>
+            )}
+            {canChat && (
+              <button
+                type="button"
+                className={`btn-small ${chatOpen ? 'ink' : ''}`}
+                onClick={() => {
+                  setChatOpen((v) => !v);
+                  setAdjustOpen(false);
+                  setNotesOpen(false);
+                }}
+                title="Chat about this recipe"
+              >
+                {IC.chat}
+                <span>Chat</span>
+                {chatMessages.length > 0 && !chatOpen && (
+                  <span className="chat-saved-dot" aria-label="Saved chat" />
                 )}
               </button>
             )}
@@ -604,7 +664,7 @@ export function RecipeView({
       {canAdjust && adjustOpen && (
         <div className="adjust-panel">
           <div className="adjust-form">
-            <textarea
+            <AutoGrowTextarea
               ref={adjustInputRef}
               className="adjust-input"
               rows={2}
@@ -694,13 +754,14 @@ export function RecipeView({
           )}
 
           <div className="note-form">
-            <input
+            <AutoGrowTextarea
               className="note-input"
+              rows={1}
               placeholder="Leave a note or tweak…"
               value={commentText}
               onChange={(e) => setCommentText(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') {
+                if (e.key === 'Enter' && !e.shiftKey) {
                   e.preventDefault();
                   saveComment();
                 }
@@ -718,7 +779,23 @@ export function RecipeView({
         </div>
       )}
 
-      <div className="sheet-body" ref={bodyRef}>
+      {canChat && (
+        <RecipeChatPanel
+          key={activeRecipe.id}
+          recipeId={activeRecipe.id}
+          projectId={scopedProjectId}
+          isOpen={chatOpen}
+          hasAdjustment={hasAdjustment}
+          hasNotes={activeRecipe.feedback.length > 0}
+          messages={chatMessages}
+          loading={loadingChat}
+          onMessagesChange={setChatMessages}
+          onBackToRecipe={() => setChatOpen(false)}
+          onToast={onToast}
+        />
+      )}
+
+      <div className={`sheet-body ${chatOpen ? 'is-hidden' : ''}`} ref={bodyRef}>
         {hasAdjustment && activeRecipe.adjustment && (
           <div className={`adjust-banner ${useOriginal ? 'is-original' : ''}`}>
             <div className="adjust-banner-summary">

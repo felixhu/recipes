@@ -1,6 +1,7 @@
 'use client';
 
 import { Fragment, type ReactNode, useEffect, useRef, useState } from 'react';
+import { AutoGrowTextarea } from '@/components/AutoGrowTextarea';
 import { IC } from '@/components/Icons';
 import { RecipePickerSheet } from '@/components/RecipePickerSheet';
 import { ShareProjectSheet } from '@/components/ShareProjectSheet';
@@ -518,10 +519,17 @@ export function ProjectsView({
           ← Projects
         </button>
         <div className="session-head-row">
-          <input
+          <AutoGrowTextarea
             className="session-title-input"
+            rows={1}
             value={localTitle}
-            onChange={(e) => handleTitleInput(e.target.value)}
+            onChange={(e) => handleTitleInput(e.target.value.replace(/[\r\n]+/g, ' '))}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                e.currentTarget.blur();
+              }
+            }}
             aria-label="Project title"
           />
           <div className="session-head-actions">
@@ -754,10 +762,10 @@ export function ProjectsView({
 
       {/* Composer */}
       <div className="composer">
-        <textarea
+        <AutoGrowTextarea
           className="composer-input"
           rows={1}
-          placeholder="Time, ingredients, author, untried, favorites…"
+          placeholder="Dish, ingredients, time, mood…"
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => {

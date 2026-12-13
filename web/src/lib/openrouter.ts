@@ -12,6 +12,10 @@ export function getChatModel(): string {
   return process.env.OPENROUTER_CHAT_MODEL || 'google/gemini-4-neon';
 }
 
+export function getRecipeChatModel(): string {
+  return process.env.OPENROUTER_RECIPE_CHAT_MODEL || getChatModel();
+}
+
 export function getFastModel(): string {
   return process.env.OPENROUTER_FAST_MODEL || FAST_FALLBACK_MODEL;
 }
@@ -114,7 +118,14 @@ export async function openRouterStream(params: {
   temperature?: number;
   reasoning?: ORReasoningConfig;
   timeoutMs?: number;
+  signal?: AbortSignal;
 }): Promise<Response> {
+  const signals: AbortSignal[] = [];
+  if (params.timeoutMs) signals.push(AbortSignal.timeout(params.timeoutMs));
+  if (params.signal) signals.push(params.signal);
+  const combinedSignal =
+    signals.length > 1 ? AbortSignal.any(signals) : signals.length === 1 ? signals[0] : undefined;
+
   const res = await fetch(`${OPENROUTER_BASE}/chat/completions`, {
     method: 'POST',
     headers: commonHeaders(),
@@ -126,7 +137,7 @@ export async function openRouterStream(params: {
       temperature: params.temperature ?? 0.4,
       stream: true,
     }),
-    ...(params.timeoutMs ? { signal: AbortSignal.timeout(params.timeoutMs) } : {}),
+    ...(combinedSignal ? { signal: combinedSignal } : {}),
   });
   if (!res.ok) {
     const body = await res.text().catch(() => '');

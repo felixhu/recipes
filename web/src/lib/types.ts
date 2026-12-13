@@ -124,6 +124,14 @@ export interface ProjectMessage {
   createdAt: string;
 }
 
+export interface RecipeChatMessage {
+  id: string;
+  recipeId: number;
+  role: 'user' | 'assistant';
+  content: string;
+  createdAt: string;
+}
+
 export interface ProjectItem {
   id: string;
   title: string;
